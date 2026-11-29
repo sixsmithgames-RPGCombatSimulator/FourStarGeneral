@@ -19,6 +19,8 @@ import { CampaignState } from "../src/state/CampaignState";
 import type { CampaignDomainEventDraft } from "../src/game/campaign/runtime/campaignRuntimeTypes";
 import { createCampaignFormationBattleSeed } from "../src/game/campaign/formations/CampaignFormationBattleAdapter";
 import { extractCampaignBattleResultPackage } from "../src/game/campaign/results/CampaignBattleResultExtractor";
+import { resolveCampaignDelegatedBattle } from "../src/game/campaign/results/CampaignDelegatedBattle";
+import { CampaignRandom } from "../src/game/campaign/runtime/CampaignRandom";
 
 function scenarioFixture(): CampaignScenarioData {
   return {
@@ -234,6 +236,105 @@ registerTest("CAMPAIGN_PLAYER_DEFENDERS_BRIDGE_FROM_PACKAGE_TO_DEPLOYMENT", asyn
       || deploymentUnits.some((unit) => unit.campaignProvenance?.faction !== "Player"
         || unit.campaignProvenance.engagementId !== engagement.id || unit.entrench !== 2)) {
       throw new Error("Player defender commitments did not bridge into defensive deployment with provenance and entrenchment.");
+    }
+  });
+});
+
+registerTest("CAMPAIGN_ENEMY_OFFENSIVE_CAN_BE_DELEGATED_TO_HOLD", async ({ Given, When, Then }) => {
+  const campaign = new CampaignState({ legacyStorage: null });
+  const scenario = scenarioFixture();
+  scenario.fronts[0].edges = [{ friendlyHexKey: "1,0", opposingHexKey: "2,1" }];
+  scenario.fronts[0].modifiers = ["counterattack@1"];
+  campaign.setScenario(scenario);
+
+  await Given("the campaign advances to a real Bot counterattack", () => {
+    const advance = campaign.advanceCampaign({ mode: "nextReport" });
+    if (!advance.ok) throw new Error(advance.error.message);
+    if (advance.report.stopReason !== "engagement") throw new Error(`Expected a defense, got ${advance.report.stopReason}.`);
+  });
+  const decision = campaign.getCampaignCommandEngagements()[0];
+  if (!decision || decision.kind !== "defense" || decision.ownFormationCount !== 2
+    || decision.originHexKey !== null || decision.targetHexKey !== "2,1") {
+    throw new Error(`Headquarters did not receive a friendly-safe defense decision: ${JSON.stringify(decision)}`);
+  }
+  const before = campaign.getRuntimeSnapshot();
+  if (!before) throw new Error("No campaign runtime.");
+
+  let reportId = "";
+  await When("the commander delegates holding the position", () => {
+    const dispatched = campaign.delegateCampaignEngagement(decision.engagementId);
+    if (!dispatched.ok) throw new Error(dispatched.reason);
+    reportId = dispatched.reportId;
+  });
+
+  await Then("the defense resolves through the exact ledger, consumes only the delegated RNG stream and frees campaign time", () => {
+    const resolved = campaign.getRuntimeSnapshot();
+    const entry = resolved?.engagementLedger[decision.engagementId];
+    if (!resolved || resolved.status !== "planning" || resolved.activeEngagementId !== null
+      || entry?.afterActionReport?.reportId !== reportId || entry.resultPackage?.resolutionMode !== "delegated"
+      || !entry.controlReport || !entry.consequenceReport || !entry.infrastructureReport
+      || !campaign.getCampaignTacticalCommandAvailability().available) {
+      throw new Error("The delegated defense did not leave one complete campaign receipt.");
+    }
+    if (resolved.rng.streams.delegatedCombat === before.rng.streams.delegatedCombat
+      || resolved.rng.streams.weather !== before.rng.streams.weather
+      || resolved.rng.streams.aiTieBreak !== before.rng.streams.aiTieBreak) throw new Error("Delegation changed the wrong RNG stream.");
+    const pkg = before.engagementLedger[decision.engagementId].package;
+    if (!pkg || computeCampaignContentHash(resolveCampaignDelegatedBattle(pkg, CampaignRandom.fromSerialized(before.rng)))
+      !== computeCampaignContentHash(entry.resultPackage)) {
+      throw new Error("Replaying the same frozen engagement and RNG checkpoint changed its outcome.");
+    }
+    const replay = campaign.delegateCampaignEngagement(decision.engagementId);
+    if (!replay.ok || replay.reportId !== reportId || campaign.getRuntimeSnapshot()?.revision !== resolved.revision) {
+      throw new Error("Repeating the decision did not return the original field report.");
+    }
+  });
+});
+
+registerTest("CAMPAIGN_WITHDRAWAL_REQUIRES_BOTH_SAFE_PLACEMENT_AND_ACTUAL_CONTROL_TRANSFER", async ({ Given, When, Then }) => {
+  const open = new CampaignState({ legacyStorage: null });
+  const isolated = new CampaignState({ legacyStorage: null });
+  for (const [campaign, routeOpen] of [[open, true], [isolated, false]] as const) {
+    const scenario = scenarioFixture();
+    scenario.fronts[0].edges = [{ friendlyHexKey: "1,0", opposingHexKey: "2,1" }];
+    scenario.fronts[0].modifiers = ["counterattack@1"];
+    if (!routeOpen) scenario.tiles = scenario.tiles.filter((tile) => tile.hex.q !== 3);
+    campaign.setScenario(scenario);
+  }
+  await Given("the enemy opens a counterattack while one garrison has friendly retreat space and one is cut off", () => {
+    for (const campaign of [open, isolated]) {
+      const advanced = campaign.advanceCampaign({ mode: "nextReport" });
+      if (!advanced.ok || advanced.report.stopReason !== "engagement") throw new Error("The fixture did not generate an enemy decision.");
+    }
+  });
+  const defended = open.getCampaignCommandEngagements()[0];
+  const surrounded = isolated.getCampaignCommandEngagements()[0];
+  const isolatedBefore = isolated.getRuntimeSnapshot();
+  const openBefore = open.getRuntimeSnapshot();
+  if (!defended || !surrounded || !isolatedBefore || !openBefore) throw new Error("Missing defense decision.");
+  if (defended.withdrawalBlockedReason || !surrounded.withdrawalBlockedReason?.includes("friendly positions")) {
+    throw new Error("The withdrawal preview did not distinguish legal and packed or missing routes.");
+  }
+  await When("the commander orders each garrison to pull back", () => {
+    const safe = open.withdrawCampaignEngagement(defended.engagementId);
+    if (!safe.ok) throw new Error(safe.reason);
+    const rejected = isolated.withdrawCampaignEngagement(surrounded.engagementId);
+    if (rejected.ok) throw new Error("An isolated garrison surrendered through an unavailable withdrawal route.");
+  });
+  await Then("only the legal evacuation moves the garrison and cedes the hex, without simulated fire or a personal command", () => {
+    const openAfter = open.getRuntimeSnapshot();
+    const ledger = openAfter?.engagementLedger[defended.engagementId];
+    if (!openAfter || !ledger?.resultPackage || ledger.resultPackage.resolutionMode !== "defensiveWithdrawal"
+      || ledger.afterActionReport?.strategicResult !== "withdrawal" || ledger.controlReport?.controllerAfter !== "Bot"
+      || !ledger.controlReport.formationDispositions.some((entry) => entry.faction === "Player" && entry.disposition === "retreated"
+        && entry.sourceHexKey === "2,0" && entry.destinationHexKey === "3,0")
+      || ledger.resultPackage.formationDeltas.some((delta) => delta.personnelBefore !== delta.personnelAfter)
+      || computeCampaignContentHash(openAfter.rng) !== computeCampaignContentHash(openBefore.rng)
+      || ledger.personallyCommandedSegment !== undefined) {
+      throw new Error("The completed withdrawal did not preserve exact legal relocation, casualty and command receipts.");
+    }
+    if (computeCampaignContentHash(isolated.getRuntimeSnapshot()) !== computeCampaignContentHash(isolatedBefore)) {
+      throw new Error("An unavailable withdrawal consumed state or a formation commitment.");
     }
   });
 });

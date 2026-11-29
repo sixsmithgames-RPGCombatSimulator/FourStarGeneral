@@ -275,9 +275,11 @@ registerTest("CAMPAIGNSCREEN_ENEMY_INITIATIVE_FRONT_CANNOT_BE_LAUNCHED_BY_PLAYER
   let screen: CampaignScreen;
   let queueButton: HTMLButtonElement;
   const scenario = {
+    tiles: [], objectives: [], tilePalette: {},
     fronts: [
       { key: "enemy-front", label: "Enemy Front", hexKeys: ["4,4"], initiative: "Bot" },
-      { key: "player-front", label: "Player Front", hexKeys: ["5,5"], initiative: "Player" }
+      { key: "player-front", label: "Player Front", hexKeys: ["5,5"], initiative: "Player",
+        edges: [{ friendlyHexKey: "5,5", opposingHexKey: "5,6" }] }
     ]
   };
 
@@ -288,6 +290,9 @@ registerTest("CAMPAIGNSCREEN_ENEMY_INITIATIVE_FRONT_CANNOT_BE_LAUNCHED_BY_PLAYER
     (screen as any).queueEngagementButton = queueButton;
     (screen as any).campaignState = {
       getCampaignMapView: () => ({ scenario }),
+      prepareCampaignFrontEngagement: () => ({ ok: true, engagement: {
+        hexKeys: ["5,5", "5,6"], context: { battleHexKey: "5,6", missionType: "meetingEngagement" }
+      } }),
       getHeadquartersStatusMessage: () => null,
       getPendingEngagements: () => [],
       getActiveCampaignBattlePackage: () => null,
@@ -348,9 +353,9 @@ registerTest("CAMPAIGNSCREEN_FRONT_COPY_USES_THE_LAUNCH_INTELLIGENCE_ASSESSMENT"
     if (!assessment.canLaunch || assessment.pressureLabel !== expected || /no assessed hostile contact/i.test(assessment.pressureLabel)) {
       throw new Error(`Front assessment diverged from launch briefing: ${JSON.stringify(assessment)} expected ${expected}`);
     }
-    if (assessment.target?.targetHexKey !== "24,24"
+    if (assessment.target?.targetHexKey !== "24,24" || assessment.target?.originHexKey !== "24,23"
       || assessment.target?.missionLabel !== "Fortified Assault"
-      || assessment.target?.roleLabel !== "Player attacks · Bot defends") {
+      || assessment.target?.roleLabel !== "Allied attack · German defense") {
       throw new Error(`Front assessment dropped campaign-to-tactical identity: ${JSON.stringify(assessment.target)}.`);
     }
     campaignState.reset();

@@ -7393,22 +7393,22 @@ export class BattleScreen {
     this.tacticalSaveController.initialize();
     this.bindEvents();
 
-    // Initialize child components so their DOM scaffolding is ready before map renders.
     this.deploymentPanel?.initialize();
-    // Legacy loadout/reserve presenters are not wired while their DOM is commented out.
     this.battleLoadout?.initialize();
     this.reservePresenter?.initialize();
 
-    // Hook panel event stream -> engine orchestration once listeners exist.
     this.bindPanelEvents();
     this.subscribeToBattleUpdates();
 
-    // Render the battle map and prime state mirrors.
-    this.initializeBattleMap();
-    this.prepareBattleState(false);
-    this.initializeDeploymentMirrors();
-    this.syncTurnContext();
-    this.renderMissionStatus();
+    // In a fresh campaign, the theater can open preparation before any battle package exists.
+    // Battle activation or exact-save hydration will prime the engine with its committed package.
+    if (this.resolveActiveMissionKey() !== "campaign") {
+      this.initializeBattleMap();
+      this.prepareBattleState(false);
+      this.initializeDeploymentMirrors();
+      this.syncTurnContext();
+      this.renderMissionStatus();
+    }
 
     // Initialize overlays now that DOM scaffolding is available.
     this.selectionIntelOverlay = new SelectionIntelOverlay();

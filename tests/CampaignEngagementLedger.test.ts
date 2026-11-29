@@ -28,6 +28,7 @@ import type {
   CampaignEngagementCommitmentRequest
 } from "../src/game/campaign/engagements/CampaignEngagementLedgerTypes";
 import { createCampaignSaveEnvelope, validateCampaignSaveEnvelope } from "../src/game/campaign/persistence/CampaignSaveEnvelope";
+import { InMemoryCampaignSaveBackend } from "../src/game/campaign/persistence/CampaignSaveBackend";
 import { generateCampaignBattleScenario } from "../src/game/campaign/CampaignBattleGenerator";
 import { buildCampaignTacticalSupportAssets } from "../src/game/campaign/CampaignTacticalSupportAdapter";
 import { GameEngine } from "../src/game/GameEngine";
@@ -389,6 +390,10 @@ registerTest("CAMPAIGN_STATE_DISCARDS_ONLY_UNCOMMITTED_PRECOMBAT_PLANS", async (
       context
     }]);
     campaign.setActiveEngagementId(context.engagementId);
+    const resume = campaign.getCampaignCommandEngagements()[0];
+    if (!resume?.legacyResumeOnly || !campaign.authorizeCampaignTacticalCommand(resume.engagementId).ok) {
+      throw new Error("The theater desk did not preserve the active precombat plan from the earlier flow.");
+    }
     beforeEconomy = computeCampaignContentHash(campaign.getRuntimeSnapshot()?.factions.Player?.economy ?? {});
   });
 
@@ -601,6 +606,84 @@ registerTest("CAMPAIGN_BATTLE_GENERATOR_USES_FROZEN_DEFENDER_COMMITMENT", async 
     const actual = normalized.sides.Bot.units.flatMap((unit) => unit.campaignProvenance?.formationId ?? []);
     if (computeCampaignContentHash(actual.sort()) !== computeCampaignContentHash(expected.sort())) {
       throw new Error(`Generated defender provenance diverged from the frozen package: ${actual.join(", ")}.`);
+    }
+  });
+});
+
+registerTest("CAMPAIGN_COMMAND_STAGES_DISTINCT_ATTACKS_AND_KEEPS_ONE_PERSONAL_SLOT", async ({ Given, When, Then }) => {
+  const scenario = buildLedgerScenario();
+  scenario.dimensions = { cols: 3, rows: 5 };
+  scenario.tiles.filter((tile) => tile.tile === "bot").forEach((tile) => { tile.battlefieldProfile = "openCountry"; });
+  scenario.tiles.push(
+    { tile: "player", hex: { q: 0, r: 3 }, forces: [{ unitType: "Infantry_42", count: 2 }] },
+    { tile: "bot", hex: { q: 1, r: 3 }, battlefieldProfile: "openCountry", forces: [{ unitType: "Panzer_IV", count: 1 }] }
+  );
+  const backend = new InMemoryCampaignSaveBackend();
+  const campaign = new CampaignState({ legacyStorage: null, saveBackend: backend });
+  campaign.setScenario(scenario);
+  const stage = (id: string, origin: string, target: string) => campaign.queueCampaignEngagement({
+    id, frontKey: null, objectiveKey: null, attacker: "Player", defender: "Bot", hexKeys: [origin, target], tags: []
+  });
+
+  await Given("two separate friendly concentrations face two enemy targets", () => {
+    for (const queued of [stage("order-first", "0,0", "1,0"), stage("order-second", "0,3", "1,3")]) {
+      if (!queued.ok) throw new Error(queued.reason);
+    }
+    if (stage("duplicate-target", "0,0", "1,0").ok) throw new Error("Staging the same attack twice duplicated its forces.");
+    const summary = campaign.getCampaignCommandEngagements();
+    if (campaign.getActiveEngagementId() || summary.length !== 2
+      || summary.some((row) => row.ownFormationCount !== 2 || row.ownFormationNames.length !== 2)) {
+      throw new Error("Queued attacks did not stay on the command map with their exact friendly recommendations.");
+    }
+  });
+
+  await When("the theater commander takes one battle and delegates the other during that segment", () => {
+    const rehearsal = campaign.authorizeCampaignTacticalCommand("order-first");
+    if (!rehearsal.ok) throw new Error(rehearsal.reason);
+    if (campaign.advanceCampaign({ mode: "segment" }).ok) throw new Error("Time advanced while the tactical plan was open.");
+    if (!campaign.discardActiveUncommittedEngagement().ok || !campaign.getCampaignTacticalCommandAvailability().available) {
+      throw new Error("Cancelling an uncommitted plan consumed the segment's one personal command.");
+    }
+    const reproposed = stage("order-first-replotted", "0,0", "1,0");
+    if (!reproposed.ok) throw new Error(reproposed.reason);
+    const authorized = campaign.authorizeCampaignTacticalCommand("order-first-replotted");
+    if (!authorized.ok) throw new Error(authorized.reason);
+    const planned = campaign.getRuntimeSnapshot();
+    if (!planned) throw new Error("No campaign runtime.");
+    const committed = campaign.commitCampaignEngagement({
+      engagementId: "order-first-replotted", expectedRevision: planned.revision,
+      selections: [{ allocationKey: "infantry", category: "units", quantity: 1, unitRpCost: 50 }]
+    });
+    if (!committed.ok) throw new Error(committed.reason);
+    campaign.applyBattleOutcome({ activeEngagementId: "order-first-replotted", result: "Stalemate", casualties: 0, spentAmmo: 0, spentFuel: 0 });
+    const denied = campaign.authorizeCampaignTacticalCommand("order-second");
+    if (denied.ok || !denied.reason.includes("three-hour segment")) throw new Error("Personal tactical command was available twice in one segment.");
+    const dispatched = campaign.delegateCampaignEngagement("order-second");
+    if (!dispatched.ok) throw new Error(dispatched.reason);
+  });
+
+  await Then("both orders have independent receipts and the personal command slot survives a save and reload", async () => {
+    const state = campaign.getRuntimeSnapshot();
+    const ledger = state?.engagementLedger["order-second"];
+    if (!state || campaign.getCampaignCommandEngagements().length || !ledger?.afterActionReport?.title.startsWith("Field command report")
+      || ledger.resultPackage?.resolutionMode !== "delegated" || ledger.package?.formationCommitments.filter((entry) => entry.role === "attacker").length !== 2
+      || campaign.getCampaignTacticalCommandAvailability().engagementId !== "order-first-replotted") {
+      throw new Error("Field command did not preserve the exact staged package and separate personal command slot.");
+    }
+    const metadata = {
+      timestamp: "2026-11-29T12:00:00.000Z", label: "Theater headquarters", playTimeSeconds: 15,
+      difficulty: null, commanderRosterLink: null,
+      uiResumeContext: { workspace: "formations" as const, selectedEntityId: null, mapCenter: null, mapZoom: null }
+    };
+    const saved = await campaign.savePrimaryCampaign(metadata);
+    const restored = new CampaignState({ legacyStorage: null, saveBackend: backend });
+    restored.setScenario(scenario);
+    const loaded = await restored.loadCampaignSlot(saved.slotId, metadata);
+    if (!loaded.ok) throw new Error(loaded.error.message);
+    const restoredRuntime = restored.getRuntimeSnapshot();
+    if (!restoredRuntime || restored.getCampaignTacticalCommandAvailability().engagementId !== "order-first-replotted"
+      || restoredRuntime.engagementLedger["order-second"].afterActionReport?.reportId !== ledger.afterActionReport.reportId) {
+      throw new Error("The saved campaign did not restore the personal command slot and field report.");
     }
   });
 });

@@ -1,7 +1,4 @@
-/**
- * Pure player-safe projection for the command-shell Situation workspace.
- * CampaignScreen supplies authorized snapshots and presentation callbacks; this module owns no state or interaction.
- */
+/** Projects player-safe Situation data supplied by CampaignScreen. */
 import { CAMPAIGN_SEGMENT_HOURS, type CampaignScenarioData } from "../../core/campaignTypes";
 import type { CampaignEnemyContactView } from "../../core/campaignIntelTypes";
 import type { CampaignObjectivePresentation } from "../../game/campaign/objectives/CampaignObjectiveEvaluator";
@@ -32,7 +29,10 @@ type Immutable<T> = T extends (...args: never[]) => unknown
       ? { readonly [Key in keyof T]: Immutable<T[Key]> }
       : T;
 
+/** One legal front approach and the intelligence available to the commander for it. */
 export interface CampaignSituationFrontTargetAssessment {
+  /** Canonical map offset of the friendly side of the selected approach. */
+  readonly originHexKey?: string;
   readonly targetHexKey: string;
   readonly approachLabel: string;
   readonly missionLabel: string;

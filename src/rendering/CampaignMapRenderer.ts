@@ -1,6 +1,7 @@
 import { CAMPAIGN_HEX_SCALE_KM, CAMPAIGN_SEGMENT_HOURS, type CampaignScenarioData, type CampaignTileInstance, type CampaignForceGroup } from "../core/campaignTypes";
 import type { CampaignEnemyContactView, CampaignMapViewModel } from "../core/campaignIntelTypes";
 import { HEX_RADIUS, HEX_WIDTH } from "../core/balance";
+import { buildCampaignEngagementRoute, type CampaignEngagementRoute } from "./CampaignEngagementRoute";
 import { CoordinateSystem } from "./CoordinateSystem";
 import { getSpriteForScenarioType } from "../data/unitSpriteCatalog";
 import {
@@ -81,6 +82,8 @@ export class CampaignMapRenderer {
   private interactionElement: SVGSVGElement | null = null;
   /** Single pan/zoom transform owner recreated on each render (see MapViewport). */
   private viewportRoot: SVGGElement | null = null;
+  private engagementRoute: CampaignEngagementRoute | null = null;
+  private engagementRouteGraphic: SVGGElement | null = null;
   /** Topmost map layer reserved for the one disclosure currently opened by hover or keyboard focus. */
   private transientDisclosureLayer: SVGGElement | null = null;
   /** SVG definitions used to clip raster hex artwork to its authoritative map cell. */
@@ -325,6 +328,7 @@ export class CampaignMapRenderer {
     this.renderNamedLocations(locationLabelGroup, locationLeaderGroup, scenario);
     // Names remain above physical markers; the active disclosure retains the top layer.
     viewportRoot.insertBefore(locationLabelGroup, transientDisclosureGroup);
+    this.paintEngagementRoutePreview();
     this.trackDisclosureViewport(svg, viewportRoot);
 
     const bounds = this.gridBounds;
@@ -488,6 +492,7 @@ export class CampaignMapRenderer {
     this.releaseDisclosureTracking = null;
     this.activeDisclosureFit = null;
     this.releaseInteraction();
+    this.setEngagementRoutePreview(null);
     this.viewportRoot = null;
     this.transientDisclosureLayer = null;
     this.hexArtworkClipDefinitions = null;
@@ -545,6 +550,28 @@ export class CampaignMapRenderer {
       return null;
     }
     return { cx, cy };
+  }
+
+  /** Shows one selected approach on the same camera as the force and target hexes. */
+  setEngagementRoutePreview(route: CampaignEngagementRoute | null): void {
+    if (route?.originHexKey === this.engagementRoute?.originHexKey
+      && route?.targetHexKey === this.engagementRoute?.targetHexKey) return;
+    this.engagementRoute = route ? { ...route } : null;
+    this.paintEngagementRoutePreview();
+  }
+
+  private paintEngagementRoutePreview(): void {
+    this.engagementRouteGraphic?.remove();
+    this.engagementRouteGraphic = null;
+    const route = this.engagementRoute;
+    if (!route || !this.viewportRoot) return;
+    const origin = this.getHexCenter(route.originHexKey);
+    const target = this.getHexCenter(route.targetHexKey);
+    if (!origin || !target) return;
+    const graphic = buildCampaignEngagementRoute(route, origin, target);
+    if (!graphic) return;
+    this.viewportRoot.insertBefore(graphic, this.transientDisclosureLayer);
+    this.engagementRouteGraphic = graphic;
   }
 
   /** Toggles the terrain overlay visibility (water/land coloring for edit mode). */

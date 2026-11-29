@@ -1,0 +1,138 @@
+.campaign-engagement-plan {
+  overflow-wrap: anywhere;
+}
+
+.campaign-engagement-plan .campaign-front-target-choice__options {
+  grid-template-columns: repeat(auto-fit, minmax(min(9.25rem, 100%), 1fr));
+}
+
+.campaign-engagement-plan .campaign-front-target-choice button {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.15rem;
+  padding: 0.45rem 0.55rem;
+}
+
+.campaign-front-target-choice button .campaign-front-target-choice__destination {
+  color: var(--campaign-color-accent, #d4ad59);
+  font-size: 0.68rem;
+}
+
+@media (max-height: 520px) {
+  .campaign-engagement-plan .campaign-front-target-choice__options {
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  }
+
+  .campaign-engagement-plan .campaign-front-target-choice button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "origin origin" "target target" "mission grid";
+    gap: .12rem .4rem;
+    padding-block: .3rem;
+  }
+
+  .campaign-engagement-plan .campaign-front-target-choice button strong { grid-area: origin; }
+  .campaign-engagement-plan .campaign-front-target-choice button span:first-of-type { grid-area: mission; }
+  .campaign-engagement-plan .campaign-front-target-choice button small { grid-area: grid; }
+  .campaign-engagement-plan .campaign-front-target-choice button .campaign-front-target-choice__destination {
+    grid-area: target;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+}
+
+.campaign-engagement-plan__route {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.campaign-engagement-plan__route div {
+  display: grid;
+  gap: 0.12rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--campaign-color-border, #514832);
+  border-radius: 4px;
+  background: var(--campaign-color-surface, #10130f);
+}
+
+.campaign-engagement-plan__route dt {
+  color: #f4d889;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.campaign-engagement-plan__route dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.campaign-engagement-plan__route small {
+  display: block;
+  color: var(--campaign-color-text-muted, #c3b99b);
+  font-weight: 400;
+}
+
+.campaign-engagement-plan__mission {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.campaign-engagement-plan__mission button {
+  min-height: 30px;
+  padding: 0.2rem 0.5rem;
+  color: #f4d889;
+  background: #211e14;
+  border: 1px solid var(--campaign-color-border-strong, #665737);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.campaign-engagement-plan__unknowns summary {
+  cursor: pointer;
+  color: #d8c58d;
+  font-weight: 700;
+}
+
+.campaign-engagement-plan__steps {
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--campaign-color-border, #514832);
+}
+
+.campaign-engagement-route,
+.campaign-engagement-route * {
+  pointer-events: none;
+}
+
+.campaign-engagement-route path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.campaign-engagement-route__track { stroke: #1b1810; stroke-width: 6px; }
+.campaign-engagement-route__arrow { stroke: #ffda78; stroke-width: 3px; }
+
+.campaign-engagement-route__pulse {
+  stroke: #fff3c7;
+  stroke-width: 3px;
+  stroke-dasharray: 22 78;
+  opacity: 0;
+  animation: campaign-attack-approach 1.05s linear 4;
+}
+
+@keyframes campaign-attack-approach {
+  0% { stroke-dashoffset: 22; opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { stroke-dashoffset: -100; opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campaign-engagement-route__pulse { animation: none; }
+}

@@ -98,6 +98,62 @@ function inspectorFixture(): { inspector: HTMLElement; workspace: HTMLElement } 
   return { inspector, workspace };
 }
 
+registerTest("FSG_CAM_FORCES_INSPECTOR_PRIORITIZES_ORDERS_AND_PRESERVES_DISCLOSURES", async ({ Given, When, Then }) => {
+  const { inspector } = inspectorFixture();
+  const selection = { kind: "hex", id: "2,2" } as const;
+  const hex: CampaignCommandHexView = {
+    hexKey: "2,2",
+    displayLabel: "Omaha Beach",
+    roleLabel: "Beach lodgment",
+    controlLabel: "Friendly control",
+    summary: "Lodgment backed by bluffs.",
+    forces: [],
+    infrastructure: null,
+    objectives: [],
+    fronts: [],
+    showSelectionActions: true,
+    showEngagementAction: true
+  };
+  const formations: CampaignCommandFormationView[] = [
+    formation("lead", "Ready", { postureKey: "ready" }),
+    formation("support", "Committed", { postureKey: "committed" })
+  ];
+  const view: CampaignCommandShellView = shellView(hex, formations);
+  const body = inspector.querySelector(".campaign-context-inspector__body")!;
+  const orders = inspector.querySelector<HTMLElement>(".selection-section")!;
+
+  await Given("a selected position in the Forces view with an available order and multiple formations", () => {
+    renderCampaignContextInspector(inspector, view, selection, true);
+  });
+  await Then("the usable control comes before closed formation and terrain disclosures", () => {
+    const roster = body.querySelector<HTMLDetailsElement>('details[data-inspector-disclosure="formations"]');
+    const terrain = body.querySelector<HTMLDetailsElement>('details[data-inspector-disclosure="terrain"]');
+    if (body.firstElementChild !== orders || orders.hidden || !roster || !terrain || roster.open || terrain.open
+      || !roster.textContent?.includes("Formations here (2)") || !terrain.textContent?.includes("Lodgment backed by bluffs.")
+      || !inspector.querySelector("#campaignInspectorIdentityFacts")?.textContent?.includes("1 ready now")) {
+      throw new Error("The Forces inspector buried orders or omitted the readiness and disclosure summary.");
+    }
+  });
+  await When("the player opens the roster and the view updates", () => {
+    const roster = body.querySelector<HTMLDetailsElement>('details[data-inspector-disclosure="formations"]')!;
+    roster.open = true;
+    roster.querySelector("summary")?.focus();
+    renderCampaignContextInspector(inspector, shellView(hex, [...formations, formation("reserve", "Ready")]), selection, true);
+  });
+  await Then("the new total preserves the opened roster and focused toggle, and leaving Forces restores the field report", () => {
+    const roster = body.querySelector<HTMLDetailsElement>('details[data-inspector-disclosure="formations"]');
+    if (!roster?.open || roster.querySelector("summary") !== document.activeElement
+      || roster.querySelector("summary")?.textContent !== "Formations here (3)") {
+      throw new Error("A roster update closed the disclosure or dropped focus.");
+    }
+    renderCampaignContextInspector(inspector, view, selection);
+    if (body.firstElementChild?.id !== "campaignContextInspectorRoute" || orders.hidden
+      || body.querySelector(".campaign-context-inspector__disclosure")) {
+      throw new Error("Leaving Forces did not restore the original field report and order controls.");
+    }
+  });
+});
+
 registerTest("FSG_CAM_034_BASE_COMPOSITION_HAS_ONE_IDENTITY_AND_ONE_SELECTION_OWNER", async ({ Given, When, Then }) => {
   const canvas = document.createElement("div");
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

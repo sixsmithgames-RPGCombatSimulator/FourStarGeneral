@@ -1,5 +1,5 @@
 import type { IScreenManager } from "../../contracts/IScreenManager";
-import { CAMPAIGN_SEGMENT_HOURS, type CampaignPendingEngagement, type CampaignScenarioData, type ProductionAllocation } from "../../core/campaignTypes";
+import { CAMPAIGN_SEGMENT_HOURS, type CampaignEngagementContext, type CampaignPendingEngagement, type CampaignScenarioData, type ProductionAllocation } from "../../core/campaignTypes";
 import type { CampaignIntelOperationType, CampaignIntelOperationView, CampaignMapViewModel } from "../../core/campaignIntelTypes";
 import type {
   CampaignOrder,
@@ -26,6 +26,8 @@ import { projectCampaignCommandShellView } from "../campaign/CampaignCommandShel
 import { projectCampaignCommandShellWorkspaces } from "../campaign/CampaignCommandShellWorkspaceProjection";
 import { projectCampaignCommandSummary } from "../campaign/CampaignCommandSummaryProjection";
 import { CampaignCommandScreen as CampaignCommandInterface } from "../campaign/CampaignCommandScreen";
+import { assessCampaignAttackTargets, getCampaignEngagementRoute, projectCampaignAttackTarget, renderCampaignEngagementPlanner } from "../campaign/CampaignEngagementPlanner";
+import { CampaignEngagementDesk, type CampaignEngagementDecisionAction } from "../campaign/components/CampaignEngagementDesk";
 import {
   resolveCampaignMapLocationPresentation,
   type CampaignLocationPresentation,
@@ -155,7 +157,8 @@ export class CampaignScreen {
   private commandCommitBusy = false;
   private commandCommitFeedback: Pick<CampaignCommandOrderCommitView, "feedback" | "feedbackTone"> = { feedback: null, feedbackTone: null };
   private campaignPopupInvoker: HTMLElement | null = null;
-  private engagementTransitionBusy = false;
+  private engagementDesk: CampaignEngagementDesk | null = null;
+  private selectedAttackAssessment: PlayerFrontAssessment | null = null;
 
   constructor(
     screenManager: IScreenManager,
@@ -215,58 +218,152 @@ export class CampaignScreen {
       });
       return prepared.ok ? [prepared] : [];
     });
-    if (preparations.length === 0) {
-      return { canLaunch: false, pressureLabel: "No current opposing-control edge can support an attack.", targetRequired: false, target: null, targets: [] };
-    }
-    const targetsAssessment = preparations.map((prepared): PlayerFrontTargetAssessment => {
-      const context = prepared.engagement.context;
-      const briefing = context.intelligenceBriefing;
-      const friendlyHexKey = front.edges?.find((edge) => edge.opposingHexKey === context.battleHexKey)?.friendlyHexKey;
-      return {
-        targetHexKey: context.battleHexKey,
-        approachLabel: friendlyHexKey ? `${this.getCampaignLocationDisplayLabel(friendlyHexKey)} approach` : "Selected approach",
-        missionLabel: MISSION_TYPE_LABELS[context.missionType],
-        roleLabel: `${context.attacker} attacks · ${context.defender} defends`,
-        contactCount: briefing?.contacts.length ?? 0,
-        resistanceBand: briefing?.resistanceBand ?? "unknown",
-        confidenceBand: briefing?.confidenceBand ?? "none",
-        explicitUnknowns: briefing?.explicitUnknowns ?? []
-      };
+    const assessed: PlayerFrontTargetAssessment[] = preparations.map(({ engagement }) => {
+      const origin = engagement.hexKeys?.[0] ?? front.edges?.find((edge) => edge.opposingHexKey === engagement.context.battleHexKey)?.friendlyHexKey;
+      return projectCampaignAttackTarget(engagement.context, origin, origin ? `${this.getCampaignLocationDisplayLabel(origin)} approach` : "Selected approach");
     });
-    const selectedTarget = requestedTargetHexKey
-      ? targetsAssessment.find((target) => target.targetHexKey === requestedTargetHexKey) ?? null
-      : targetsAssessment.length === 1 ? targetsAssessment[0] : null;
-    if (!selectedTarget && targetsAssessment.length > 1) {
-      return {
-        canLaunch: false,
-        pressureLabel: `${targetsAssessment.length} legal opposing targets · choose the engagement hex before launch.`,
-        targetRequired: true,
-        target: null,
-        targets: targetsAssessment
-      };
-    }
-    const target = selectedTarget ?? targetsAssessment[0];
-    if (target.contactCount === 0) {
-      return { canLaunch: true, pressureLabel: "Enemy strength is unknown on the current opposing edge.", targetRequired: false, target, targets: targetsAssessment };
-    }
-    if (target.resistanceBand === "unknown") {
-      return {
-        canLaunch: true,
-        pressureLabel: `${target.contactCount} assessed contact area${target.contactCount === 1 ? "" : "s"} · strength and formation count unknown · ${target.confidenceBand} confidence.`,
-        targetRequired: false,
-        target,
-        targets: targetsAssessment
-      };
-    }
-    return {
-      canLaunch: true,
-      pressureLabel: `${target.contactCount} assessed opposing contact${target.contactCount === 1 ? "" : "s"} · ${target.resistanceBand} resistance · ${target.confidenceBand} confidence.`,
-      targetRequired: false,
-      target,
-      targets: targetsAssessment
-    };
+    return assessCampaignAttackTargets(assessed, requestedTargetHexKey, "No current opposing-control edge can support an attack.");
   }
-  
+
+  /** Offers only adjacent opposing positions that the state can prepare for this exact origin. */
+  private assessPositionAttack(origin: string, scenario: CampaignScenarioData): PlayerFrontAssessment {
+    const edges = scenario.fronts.flatMap((front) => front.edges ?? []).filter((edge) => edge.friendlyHexKey === origin);
+    const adjacent = this.campaignState.findAdjacentEnemyHexKey?.(origin);
+    const targets: PlayerFrontTargetAssessment[] = [];
+    for (const target of new Set([...edges.map((edge) => edge.opposingHexKey), ...(adjacent ? [adjacent] : [])])) {
+      const context = this.preparePositionAttackContext(`assessment:${origin}:${target}`, target);
+      if (context?.defender === "Bot" && context.availableForces.some((force) => force.hexKey === origin && force.formationIds?.length)
+        && context.enemyForces.some((force) => force.formationIds?.length)) {
+        targets.push(projectCampaignAttackTarget(context, origin, `${this.getCampaignLocationDisplayLabel(origin)} approach`));
+      }
+    }
+    return assessCampaignAttackTargets(targets, this.selectedFrontTargetHexKey, "Select a ready force beside an opposing position to plan an attack.");
+  }
+
+  private preparePositionAttackContext(id: string, target: string): CampaignEngagementContext | null {
+    try {
+      return this.campaignState.buildCampaignEngagementContext({ engagementId: id, battleHexKey: target, attacker: "Player", frontKey: null, objectiveKey: null });
+    } catch (error) {
+      console.error("[CampaignBattleLaunch] Could not prepare the selected attack", error);
+      return null;
+    }
+  }
+
+  private queueSelectedCampaignAttack(): void {
+    const route = getCampaignEngagementRoute(this.selectedAttackAssessment);
+    if (!route) return;
+    if (this.hasStagedAttack(route.originHexKey, route.targetHexKey)) { this.engagementDesk?.open(); return; }
+    const id: string = `eng_${crypto.randomUUID()}`;
+    const scenario = this.campaignState.getCampaignMapView("Player")?.scenario;
+    const objective = scenario?.objectives.find(({ hex }) => {
+      const offset = CoordinateSystem.axialToOffset(hex.q, hex.r);
+      return CoordinateSystem.makeHexKey(offset.col, offset.row) === route.targetHexKey;
+    });
+    const engagement: CampaignPendingEngagement = {
+      id, attacker: "Player", defender: "Bot", frontKey: this.selectedFrontKey, objectiveKey: objective?.key ?? null,
+      hexKeys: [route.originHexKey, route.targetHexKey], tags: [this.selectedFrontKey ? "front" : "proximity"]
+    };
+    const result = this.campaignState.queueCampaignEngagement(engagement);
+    this.setCampaignStatusMessage(result.ok ? {
+      title: "Attack added to Engagements",
+      detail: `${this.getCampaignLocationDisplayLabel(route.originHexKey)} → ${this.getCampaignLocationDisplayLabel(route.targetHexKey)}`,
+      action: "Review Engagements to take tactical command or delegate. Your formations remain available until dispatched.",
+      tone: "success"
+    } : { title: "Attack could not be queued", detail: result.reason, action: "Review the selected approach and available forces.", tone: "warning" });
+    this.renderSelection();
+    this.renderCommandShell();
+  }
+
+  private hasStagedAttack(origin: string, target: string): boolean {
+    return Boolean(this.campaignState.getCampaignCommandEngagements?.().some((row) => (
+      row.kind === "attack" && row.originHexKey === origin && row.targetHexKey === target
+    )));
+  }
+
+  private focusCampaignEngagementRoute(origin: string | null, target: string): void {
+    const end = this.renderer?.getHexCenter?.(target);
+    if (!end) return;
+    const start = origin ? this.renderer.getHexCenter(origin) : null;
+    this.viewport?.centerOn(start ? (start.cx + end.cx) / 2 : end.cx, start ? (start.cy + end.cy) / 2 : end.cy);
+    if (window.matchMedia?.("(max-width: 1120px)").matches) {
+      this.commandInterface?.getUIState().setSheetExpanded("inspector", false, "engagement-map-focus");
+    }
+  }
+
+  private chooseCampaignAttackTarget(hexKey: string): void {
+    this.selectedFrontTargetHexKey = hexKey;
+    this.campaignStatusMessage = null;
+    if (this.selectedFrontKey) this.selectedHexKey = hexKey;
+    this.renderer?.clearAllHighlights("selected");
+    this.renderer?.highlightHex(hexKey, "selected");
+    this.renderSelection();
+    this.renderCommandShell();
+  }
+
+  private runEngagementDecision(action: CampaignEngagementDecisionAction, id: string): void {
+    if (action === "locate" || action === "reinforce") {
+      const decision = this.campaignState.getCampaignCommandEngagements().find((row) => row.engagementId === id);
+      if (!decision) return;
+      if (action === "reinforce") { this.chooseCampaignReinforcementOrigin(decision.targetHexKey); return; }
+      this.engagementDesk?.close();
+      this.commandInterface?.revealInspector({ kind: "hex", id: decision.targetHexKey });
+      this.syncCampaignSelection();
+      const origin = decision.originHexKey;
+      this.renderer.setEngagementRoutePreview(origin ? { originHexKey: origin, targetHexKey: decision.targetHexKey } : null);
+      this.focusCampaignEngagementRoute(origin, decision.targetHexKey);
+      return;
+    }
+    const result = action === "command" ? this.campaignState.authorizeCampaignTacticalCommand(id)
+      : action === "delegate" ? this.campaignState.delegateCampaignEngagement(id)
+        : action === "withdraw" ? this.campaignState.withdrawCampaignEngagement(id) : this.campaignState.cancelQueuedCampaignEngagement(id);
+    if (!result.ok) { this.engagementDesk?.setNotice(result.reason); return; }
+    if (action === "command") {
+      this.engagementDesk?.close();
+      this.onQueueEngagement?.();
+    } else if (action === "delegate" || action === "withdraw") {
+      this.engagementDesk?.close();
+      this.setCampaignStatusMessage({ title: action === "withdraw" ? "Garrison withdrawn" : "Engagement resolved",
+        detail: "The field command has filed its after-action report.", action: "Open Reports to review the outcome and formation losses.", tone: "success" });
+    } else {
+      this.engagementDesk?.setNotice("Attack plan cancelled.");
+    }
+    this.renderSelection();
+    this.renderCommandShell();
+  }
+
+  /** Reuses operational route eligibility and the same formation/ETA planner as redeployment. */
+  private chooseCampaignReinforcementOrigin(destination: string): void {
+    const scenario = this.campaignState.getCampaignMapView("Player")?.scenario;
+    const target = CoordinateSystem.parseHexKey(destination);
+    if (!scenario || !target) return;
+    const targetAxial = CoordinateSystem.offsetToAxial(target.col, target.row);
+    const origins = scenario.tiles.filter((tile) => tile.forces?.some((force) => force.count > 0)
+      && (tile.factionControl ?? scenario.tilePalette[tile.tile]?.factionControl) === "Player")
+      .map(({ hex }) => {
+        const offset = CoordinateSystem.axialToOffset(hex.q, hex.r);
+        return { key: CoordinateSystem.makeHexKey(offset.col, offset.row), distance: hexDistance(hex, targetAxial) };
+      }).sort((left, right) => left.distance - right.distance || left.key.localeCompare(right.key))
+      .filter(({ key }) => this.campaignState.getCampaignRedeployDestinationPreview(key, destination).availability === "available")
+      .map(({ key }) => ({ key, label: `${this.getCampaignLocationDisplayLabel(key)} · Grid ${key}` }));
+    this.engagementDesk?.chooseReinforcementOrigin(this.getCampaignLocationDisplayLabel(destination), origins, (key) => {
+      this.engagementDesk?.close();
+      this.openRedeployModal(key, destination);
+    }, () => this.renderEngagementDesk());
+  }
+
+  private renderEngagementDesk(): void {
+    if (!this.engagementDesk) return;
+    const decisions = this.campaignState.getCampaignCommandEngagements().map((row) => ({
+      id: row.engagementId, kind: row.kind, to: this.getCampaignLocationDisplayLabel(row.targetHexKey),
+      from: row.originHexKey ? this.getCampaignLocationDisplayLabel(row.originHexKey) : null,
+      gridRoute: `Grid ${row.originHexKey ? `${row.originHexKey} → ` : ""}${row.targetHexKey}`,
+      recommendation: row.recommendation, formationCount: row.ownFormationCount, formationNames: row.ownFormationNames,
+      blockedReason: row.blockedReason, withdrawalBlockedReason: row.withdrawalBlockedReason, legacyResumeOnly: row.legacyResumeOnly
+    }));
+    const availability = this.campaignState.getCampaignTacticalCommandAvailability();
+    this.engagementDesk.render(decisions, availability.available, availability.engagementId);
+  }
+
   /**
    * (Re)binds the pan/zoom viewport after a render. Each render rebuilds the SVG contents,
    * which recreates #viewportRoot — MapViewport must be pointed at the live group and the
@@ -787,27 +884,18 @@ export class CampaignScreen {
   }
 
   /**
-   * Resolves which hex the battle is actually fought over.
-   * Proximity engagements target the enemy tile adjacent to the selected hex; front engagements
-   * target an authoritative enemy-held hex on or adjacent to the operational line.
-   */
-  private resolveBattleHexKey(engagement: CampaignPendingEngagement): string | null {
-    if (engagement.tags.includes("proximity") && engagement.hexKeys.length > 0) {
-      return this.campaignState.findAdjacentEnemyHexKey(engagement.hexKeys[0]);
-    }
-    return null;
-  }
-
-  /**
    * Shows or hides the locked overlay based on the current unlock snapshot.
    * Auth resolves asynchronously (Clerk loads after app init), so this must be
    * re-evaluated whenever UnlockState hydrates — never decided once at startup.
    */
   private syncCampaignLockState(): void {
-    if (!this.element.isConnected || this.element.closest(".hidden, [hidden]")) {
+    const visible: boolean = this.element.isConnected && !this.element.closest(".hidden, [hidden]");
+    const locked: boolean = visible && this.unlockState.isCampaignLocked("campaign");
+    if (!visible || locked) this.engagementDesk?.close();
+    if (!visible) {
       this.cancelCampaignCheckpointRequest();
       this.removeCampaignLockedOverlay(false);
-    } else if (this.unlockState.isCampaignLocked("campaign")) {
+    } else if (locked) {
       this.cancelCampaignCheckpointRequest();
       this.showCampaignLockedOverlay();
     } else {
@@ -983,6 +1071,7 @@ export class CampaignScreen {
     this.unsubscribe = null;
     if (this.campaignShownHandler) document.removeEventListener("screen:shown", this.campaignShownHandler);
     this.campaignShownHandler = null;
+    this.engagementDesk?.dispose();
     this.resetCampaignAccessGate();
   }
 
@@ -1100,6 +1189,10 @@ export class CampaignScreen {
       },
       onAlertSelected: (targetKind, targetId) => {
         if (targetKind === "intelligence" && targetId && this.focusCampaignContact(targetId)) return;
+        if (targetKind === "engagement" && this.campaignState.getCampaignCommandEngagements().some((row) => row.engagementId === targetId)) {
+          this.engagementDesk?.open();
+          return;
+        }
         this.syncCampaignSelection();
       },
       onAfterActionTargetSelected: (targetKind, targetId) => {
@@ -1149,6 +1242,7 @@ export class CampaignScreen {
       }
     });
     this.commandInterface.initialize();
+    this.engagementDesk = new CampaignEngagementDesk(this.element, (action, id) => this.runEngagementDecision(action, id));
 
     // Subscribe only after shell composition: subscribe immediately delivers the
     // current auth snapshot, and every newly created control must be isolated.
@@ -1235,132 +1329,7 @@ export class CampaignScreen {
 
     this.initializeEditModeControls();
 
-    if (this.queueEngagementButton) {
-      // Clicking the button queues a pending engagement for the currently selected front
-      this.queueEngagementButton.addEventListener("click", async () => {
-        if (this.engagementTransitionBusy) {
-          const transitionStatus = document.getElementById("screenTransitionStatus");
-          const transitionActive = transitionStatus ? !transitionStatus.classList.contains("hidden") : false;
-          if (transitionActive) return;
-          this.engagementTransitionBusy = false;
-        }
-        if (this.campaignState.getActiveCampaignBattlePackage()) {
-          this.onQueueEngagement?.();
-          return;
-        }
-        const scenario = this.campaignState.getCampaignMapView("Player")?.scenario ?? null;
-        if (!scenario) return;
-        const existing = this.campaignState.getPendingEngagements();
-        const id = `eng_${Date.now()}`;
-        let engagement: CampaignPendingEngagement | null = null;
-        // Prefer front-driven engagement if a front is selected
-        if (this.selectedFrontKey) {
-          const front = scenario.fronts.find((f) => f.key === this.selectedFrontKey);
-          if (!front) return;
-          if (front.initiative !== "Player") {
-            this.setCampaignStatusMessage({
-              title: "Enemy initiative front.",
-              detail: `${front.label} is controlled by the opposing command and cannot be launched as a Player attack.`,
-              action: "Advance campaign time or issue defensive orders. Any enemy offensive will interrupt command automatically.",
-              tone: "info"
-            });
-            this.renderCommandShell();
-            return;
-          }
-          const assessment = this.getPlayerFrontAssessment(front.key, this.selectedFrontTargetHexKey);
-          if (!assessment.canLaunch || !assessment.target) {
-            this.reportBattleLaunchFailure(assessment.targetRequired
-              ? "Select which opposing front hex to attack before queuing the tactical engagement."
-              : assessment.pressureLabel);
-            return;
-          }
-          const prepared = this.campaignState.prepareCampaignFrontEngagement({
-            engagementId: id,
-            frontKey: front.key,
-            attacker: "Player",
-            requestedTargetHexKey: assessment.target.targetHexKey
-          });
-          if (!prepared.ok) {
-            this.reportBattleLaunchFailure(prepared.reason);
-            return;
-          }
-          engagement = prepared.engagement;
-        } else if (this.selectedHexKey && this.campaignState.isAdjacentToEnemy(this.selectedHexKey)) {
-          // Hex-proximity engagement when player forces are near enemy forces
-          engagement = {
-            id,
-            frontKey: null,
-            objectiveKey: null,
-            attacker: "Player",
-            defender: "Bot",
-            hexKeys: [this.selectedHexKey],
-            tags: ["proximity"]
-          };
-        } else {
-          return;
-        }
-
-        // Capture the strategic context (mission type, forces in position, enemy pool, budget)
-        // so precombat can honor the situation on the map. A campaign battle must never fall
-        // back to a generic scenario when its authoritative target cannot be proven.
-        let context = engagement.context ?? null;
-        const battleHexKey = context?.battleHexKey ?? this.resolveBattleHexKey(engagement);
-        if (!context) {
-          if (!battleHexKey) {
-            this.reportBattleLaunchFailure("The selected operation has no opposing controlled battle hex. Issue movement orders to establish contact or select another operation.");
-            return;
-          }
-          try {
-            context = this.campaignState.buildCampaignEngagementContext({
-              engagementId: id,
-              battleHexKey,
-              attacker: engagement.attacker,
-              frontKey: engagement.frontKey,
-              objectiveKey: engagement.objectiveKey
-            }, "Player");
-          } catch (error) {
-            console.error("[CampaignBattleLaunch] Engagement context failed safely", error);
-            this.reportBattleLaunchFailure(error instanceof Error ? error.message : String(error));
-            return;
-          }
-          if (!context) {
-            this.reportBattleLaunchFailure("Campaign truth is unavailable for the selected battle hex. Reload the campaign before trying again.");
-            return;
-          }
-          engagement.context = context;
-        }
-        try {
-          // The battle generator keeps truth internally; commitment UI uses the frozen faction briefing.
-          const briefing = context.intelligenceBriefing;
-          const assessedDanger = briefing?.resistanceBand === "heavy" || briefing?.resistanceBand === "overwhelming";
-          if (assessedDanger) {
-            const proceed = await this.confirmCampaignAction(
-              `${MISSION_TYPE_LABELS[context.missionType]} at ${this.getCampaignLocationDisplayLabel(context.battleHexKey)}`,
-              `${briefing.summary} Confidence: ${briefing.confidenceBand}. Review this assessment before taking the operation to tactical planning.`,
-              "Continue to tactical planning"
-            );
-            if (!proceed) {
-              return;
-            }
-          }
-        } catch (error) {
-          console.error("[CampaignBattleLaunch] Engagement context failed safely", error);
-          this.reportBattleLaunchFailure(error instanceof Error ? error.message : String(error));
-          return;
-        }
-
-        existing.push(engagement);
-        this.campaignState.setPendingEngagements(existing);
-        this.campaignState.setActiveEngagementId(id);
-        this.renderSelection();
-        // If the app provided a transition handler, invoke it now to proceed into precombat.
-        if (this.onQueueEngagement) {
-          this.engagementTransitionBusy = true;
-          this.onQueueEngagement();
-        }
-      });
-    }
-
+    this.queueEngagementButton?.addEventListener("click", () => this.queueSelectedCampaignAttack());
     // Subscribe to campaign state changes so the sidebar reflects latest data
     this.unsubscribe?.();
     this.unsubscribe = this.campaignState.subscribe((reason) => {
@@ -1397,20 +1366,8 @@ export class CampaignScreen {
     this.bindTerrainEditDragHandlers(svg);
     // Map clicks are selection-only. Every campaign action requires a separate inspector or tray control.
     this.renderer.onHexClick((hexKey, _tile, contactId) => {
-      const selectedFront = this.selectedFrontKey
-        ? this.getPlayerFrontAssessment(this.selectedFrontKey)
-        : null;
-      const selectedTarget = selectedFront?.targets.find((target) => target.targetHexKey === hexKey) ?? null;
-      if (selectedTarget && this.selectedFrontKey) {
-        if (this.campaignStatusMessage) this.campaignStatusMessage = null;
-        this.selectedFrontTargetHexKey = selectedTarget.targetHexKey;
-        this.selectedHexKey = selectedTarget.targetHexKey;
-        this.renderer.clearAllHighlights("selected");
-        this.renderer.highlightHex(selectedTarget.targetHexKey, "selected");
-        this.renderSelection();
-        this.renderCommandShell();
-        this.commandInterface?.revealInspector({ kind: "front", id: this.selectedFrontKey });
-        this.renderCampaignIntel();
+      if (this.selectedAttackAssessment?.targets.some((target) => target.targetHexKey === hexKey)) {
+        this.chooseCampaignAttackTarget(hexKey);
         return;
       }
       if (contactId && this.focusCampaignContact(contactId)) return;
@@ -1421,7 +1378,7 @@ export class CampaignScreen {
       const priorFrontKey = this.selectedFrontKey;
       this.selectedFrontKey = null;
       // Front selection path
-      if (scenario && scenario.fronts && scenario.fronts.length > 0) {
+      if (scenario?.fronts && this.element.dataset.campaignOverlay !== "forces") {
         for (const f of scenario.fronts) {
           if (f.hexKeys.includes(hexKey)) {
             this.selectedFrontKey = f.key;
@@ -1429,7 +1386,7 @@ export class CampaignScreen {
           }
         }
       }
-      if (this.selectedFrontKey !== priorFrontKey) this.selectedFrontTargetHexKey = null;
+      if (!this.selectedFrontKey || this.selectedFrontKey !== priorFrontKey) this.selectedFrontTargetHexKey = null;
 
       this.selectedHexKey = hexKey;
       if (this.editMode) {
@@ -1478,7 +1435,6 @@ export class CampaignScreen {
 
   /** Keeps campaign command usable when a tactical handoff cannot preserve campaign truth. */
   reportBattleLaunchFailure(reason: string): void {
-    this.engagementTransitionBusy = false;
     this.setCampaignStatusMessage({
       title: "Tactical handoff blocked",
       detail: reason,
@@ -1890,20 +1846,20 @@ export class CampaignScreen {
     this.selectionContainer?.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
       const frontTarget = target.closest<HTMLButtonElement>("[data-campaign-front-target-choice]");
-      if (frontTarget && this.selectedFrontKey) {
-        this.selectedFrontTargetHexKey = frontTarget.dataset.campaignFrontTargetChoice || null;
-        this.selectedHexKey = this.selectedFrontTargetHexKey;
-        const renderer = this.renderer as CampaignMapRenderer | undefined;
-        renderer?.clearAllHighlights("selected");
-        if (this.selectedFrontTargetHexKey) renderer?.highlightHex(this.selectedFrontTargetHexKey, "selected");
-        this.renderSelection();
-        this.renderCommandShell();
+      const targetHexKey = frontTarget?.dataset.campaignFrontTargetChoice;
+      if (targetHexKey) {
+        this.chooseCampaignAttackTarget(targetHexKey);
         const replacement = Array.from(this.selectionContainer?.querySelectorAll<HTMLButtonElement>("[data-campaign-front-target-choice]") ?? [])
           .find((button) => button.dataset.campaignFrontTargetChoice === this.selectedFrontTargetHexKey);
         replacement?.focus({ preventScroll: true });
         // Replacing selection markup can change its height; retain the player's
         // selected target inside the single information scroll owner.
         replacement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        return;
+      }
+      if (target.closest("[data-focus-campaign-engagement-route]")) {
+        const route = getCampaignEngagementRoute(this.selectedAttackAssessment);
+        if (route) this.focusCampaignEngagementRoute(route.originHexKey, route.targetHexKey);
         return;
       }
       if (target.closest("[data-plan-campaign-redeploy]")) {
@@ -2111,25 +2067,18 @@ export class CampaignScreen {
         `);
       }
     }
-    if (this.selectedFrontKey) {
-      const assessment = this.getPlayerFrontAssessment(this.selectedFrontKey);
-      const targetOptions = assessment.targets.length > 1
-        ? `<fieldset class="campaign-front-target-choice"><legend>Choose engagement target</legend><div class="campaign-front-target-choice__options">${assessment.targets.map((target) => `<button type="button" data-campaign-front-target-choice="${this.escapeHtml(target.targetHexKey)}" aria-label="${this.escapeHtml(`${target.approachLabel}, ${target.missionLabel}, ${this.getCampaignLocationDisplayLabel(target.targetHexKey)}, Grid ${target.targetHexKey}`)}" aria-pressed="${target.targetHexKey === this.selectedFrontTargetHexKey ? "true" : "false"}"><strong>${this.escapeHtml(target.approachLabel)}</strong><span>${this.escapeHtml(target.missionLabel)}</span><small>Grid ${this.escapeHtml(target.targetHexKey)}</small></button>`).join("")}</div></fieldset>`
-        : "";
-      const target = assessment.target;
-      items.push(`
-        <div class="campaign-front-assessment">
-          <strong>Front assessment</strong>
-          <p>${this.escapeHtml(assessment.pressureLabel)}</p>
-          ${target ? `<p><strong>${this.escapeHtml(target.missionLabel)} — ${this.escapeHtml(this.getCampaignLocationDisplayLabel(target.targetHexKey))}</strong><br>${this.escapeHtml(target.roleLabel)} · Grid ${this.escapeHtml(target.targetHexKey)}</p>` : ""}
-          ${target?.explicitUnknowns.length ? `<p>Unknowns: ${this.escapeHtml(target.explicitUnknowns.join(" · "))}</p>` : ""}
-          ${targetOptions}
-        </div>
-      `);
-    }
-    const engagements = this.campaignState.getPendingEngagements();
-    if (engagements.length > 0) {
-      items.push(`<div><strong>Pending engagements</strong><br>${engagements.length} decision${engagements.length === 1 ? "" : "s"} awaiting command</div>`);
+    const origin = this.selectedHexKey;
+    this.selectedAttackAssessment = this.moveOriginHexKey ? null : this.selectedFrontKey
+      ? this.getPlayerFrontAssessment(this.selectedFrontKey)
+      : origin && view && selectedIsFriendlyOccupied && selectedRole !== "taskForce" && selectedFormationCanReceiveOrders
+        ? this.assessPositionAttack(origin, view.scenario) : null;
+    const route = getCampaignEngagementRoute(this.selectedAttackAssessment);
+    this.renderer?.setEngagementRoutePreview?.(route);
+    if (this.selectedAttackAssessment && (this.selectedFrontKey || this.selectedAttackAssessment.targets.length)) {
+      items.splice(statusSections.length, 0, renderCampaignEngagementPlanner({
+        assessment: this.selectedAttackAssessment, mode: this.selectedFrontKey ? "front" : "position",
+        resolveLocationLabel: (key) => this.getCampaignLocationDisplayLabel(key)
+      }));
     }
     if (this.moveOriginHexKey) {
       const destinationReady = Boolean(this.selectedHexKey && this.selectedHexKey !== this.moveOriginHexKey);
@@ -2165,25 +2114,10 @@ export class CampaignScreen {
     this.selectionContainer.innerHTML = items.join("") || "<div>No selection</div>";
 
     if (this.queueEngagementButton) {
-      const activePackage = this.campaignState.getActiveCampaignBattlePackage();
-      const selectedFront = this.selectedFrontKey
-        ? view?.scenario.fronts.find((front) => front.key === this.selectedFrontKey) ?? null
-        : null;
-      const canPlayerLaunchFront = selectedFront
-        ? this.getPlayerFrontAssessment(selectedFront.key, this.selectedFrontTargetHexKey).canLaunch
-        : false;
-      // The existing proximity launch path must be reachable from a ready field
-      // formation as well as from the aggregate location. Posture remains domain-owned.
-      const canLaunchProximity = !selectedFront && selectedIsFriendlyOccupied
-        && selectedRole !== "taskForce" && selectedFormationCanReceiveOrders
-        && Boolean(this.selectedHexKey && this.campaignState.findAdjacentEnemyHexKey(this.selectedHexKey));
-      const canEngage = Boolean(activePackage) || Boolean(selectedFront && canPlayerLaunchFront) || canLaunchProximity;
-      this.queueEngagementButton.disabled = !canEngage;
-      this.queueEngagementButton.textContent = activePackage?.context.defender === "Player"
-        ? "Respond to Enemy Offensive"
-        : "Queue Tactical Engagement";
+      this.queueEngagementButton.disabled = !route;
+      this.queueEngagementButton.textContent = route && this.hasStagedAttack(route.originHexKey, route.targetHexKey)
+        ? "Review queued attack" : "Queue attack";
     }
-
     // Update edit mode UI if active
     if (this.editMode) {
       this.updateEditPanel();
@@ -2845,9 +2779,7 @@ export class CampaignScreen {
       });
       this.renderCommandShell();
       if (result.report.stopReason === "engagement"
-        && this.campaignState.getActiveCampaignBattlePackage()?.context.defender === "Player") {
-        this.onQueueEngagement?.();
-      }
+        && this.campaignState.getActiveCampaignBattlePackage()?.context.defender === "Player") this.engagementDesk?.open();
       return;
     }
 
@@ -2996,6 +2928,7 @@ export class CampaignScreen {
   /** Renders the first-class shell from the Player projection and Player-owned compatibility records only. */
   private renderCommandShell(): void {
     if (!this.commandInterface) return;
+    this.renderEngagementDesk();
     const view = this.campaignState.getCampaignMapView("Player");
     const runtime = this.campaignState.getRuntimeSnapshot();
     const historical: CampaignHistoricalLocationContext = { runtime, definition: this.campaignState.getScenarioDefinitionSnapshot() };

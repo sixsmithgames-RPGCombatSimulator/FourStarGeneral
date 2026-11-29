@@ -513,6 +513,9 @@ export function assertCampaignBattleResultPackage(
 ): CampaignBattleResultPackage {
   const pkg = assertCampaignBattlePackage(battlePackage);
   if ((result.packageVersion !== CAMPAIGN_BATTLE_RESULT_PACKAGE_VERSION && result.packageVersion !== 1)
+    || (result.resolutionMode !== undefined && result.resolutionMode !== "delegated"
+      && !(result.resolutionMode === "defensiveWithdrawal" && result.result === "attackerVictory"
+        && pkg.context.defender === "Player" && pkg.context.attacker !== "Player"))
     || result.battlePackageId !== pkg.packageId
     || result.battlePackageIntegrityHash !== pkg.integrityHash
     || result.campaignId !== pkg.campaignId

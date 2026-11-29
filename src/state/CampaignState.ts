@@ -183,11 +183,22 @@ import type {
   CampaignEngagementCommitmentRequest,
   CampaignEngagementLedgerRecord
 } from "../game/campaign/engagements/CampaignEngagementLedgerTypes";
+import {
+  assertCampaignCommandAttackAvailable,
+  buildCampaignCommandAttack,
+  CAMPAIGN_COMMAND_PLAN_TAG,
+  getCampaignCommandAttackAllocations,
+  readCampaignCommandEngagements,
+  readCampaignTacticalCommandAvailability,
+  type CampaignCommandEngagementSummary,
+  type CampaignTacticalCommandAvailability
+} from "../game/campaign/engagements/CampaignCommandEngagementService";
 import { assertCampaignBattleResultPackage } from "../game/campaign/results/CampaignBattleResultExtractor";
+import { resolveCampaignDelegatedBattle } from "../game/campaign/results/CampaignDelegatedBattle";
 import type { CampaignBattleResultPackage } from "../game/campaign/results/CampaignBattleResultTypes";
 import { applyCampaignBattleConsequences } from "../game/campaign/consequences/CampaignBattleConsequenceResolver";
 import type { CampaignBattleConsequenceReport } from "../game/campaign/consequences/CampaignBattleConsequenceTypes";
-import { applyCampaignBattleControl } from "../game/campaign/control/CampaignBattleControlResolver";
+import { applyCampaignBattleControl, getCampaignDefensiveWithdrawalBlocker } from "../game/campaign/control/CampaignBattleControlResolver";
 import { repairCampaignFrontInitiativeFromControlHistory } from "../game/campaign/control/CampaignFrontInitiativeCompatibility";
 import type { CampaignBattleControlReport } from "../game/campaign/control/CampaignBattleControlTypes";
 import { applyCampaignBattleInfrastructure } from "../game/campaign/infrastructure/CampaignBattleInfrastructureResolver";
@@ -554,7 +565,7 @@ export class CampaignState {
           const priorStatus = safeRuntime.engagements[engagementId]?.status;
           if (priorStatus) draft.engagements[engagementId].status = priorStatus;
           const context = draft.engagements[engagementId]?.engagement.context;
-          if (context) {
+          if (context && !draft.engagements[engagementId].engagement.tags.includes(CAMPAIGN_COMMAND_PLAN_TAG)) {
             draft.engagements[engagementId].engagement.context = attachCampaignFormationProvenanceToContext(context, draft);
           }
         });
@@ -2799,6 +2810,185 @@ export class CampaignState {
     return this.engagements.map((e) => structuredClone(e));
   }
 
+  /** Stages a map engagement without opening tactical deployment or locking one active package. */
+  queueCampaignEngagement(request: CampaignPendingEngagement): { ok: true; engagementId: string } | { ok: false; reason: string } {
+    const target = request.context?.battleHexKey ?? request.hexKeys[1];
+    if (!request.id.trim() || request.attacker !== "Player" || !request.hexKeys[0] || !target) {
+      return { ok: false, reason: "Select friendly staging ground and one neighboring opposing target." };
+    }
+    if (!this.runtime || this.runtime.status !== "planning" || this.runtime.activeEngagementId) {
+      return { ok: false, reason: "Return to campaign planning before staging another engagement." };
+    }
+    try {
+      const context = this.buildCampaignEngagementContext({
+        engagementId: request.id, attacker: "Player", battleHexKey: target,
+        frontKey: request.frontKey, objectiveKey: request.objectiveKey
+      });
+      if (!context) return { ok: false, reason: "The target can no longer support an engagement. Select a different approach." };
+      const planned = buildCampaignCommandAttack(this.runtime, request, context);
+      const result = this.transactCampaignEngagements(
+        `engagement:queue:${planned.id}`, `Attack from ${planned.hexKeys[0]} to ${target} staged for command.`,
+        (draft) => {
+          if (draft.engagementLedger[planned.id]) throw new Error("An engagement already uses this identifier. Plot the attack again.");
+          assertCampaignCommandAttackAvailable(draft, planned);
+          draft.engagementOrder.push(planned.id);
+          draft.engagements[planned.id] = { id: planned.id, status: "opportunity", engagement: planned };
+          reconcileCampaignEngagementLedger(draft);
+        }, { engagementId: planned.id, originHexKey: planned.hexKeys[0], battleHexKey: target }
+      );
+      return result.ok ? { ok: true, engagementId: planned.id } : result;
+    } catch (error) {
+      console.error("[CampaignState] Campaign attack staging rejected", error);
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** Lists safe pending attack and defense decisions, with the interrupted defense first. */
+  getCampaignCommandEngagements(): readonly CampaignCommandEngagementSummary[] {
+    return this.runtime && this.scenarioDefinition ? readCampaignCommandEngagements(this.runtime, this.scenarioDefinition) : [];
+  }
+
+  /** Returns the personal command claim for the current campaign segment. */
+  getCampaignTacticalCommandAvailability(): CampaignTacticalCommandAvailability {
+    return this.runtime ? readCampaignTacticalCommandAvailability(this.runtime)
+      : { available: false, segment: this.currentSegment, engagementId: null };
+  }
+
+  /** Revalidates the staged force and refreshes defender truth and intelligence before selecting it. */
+  private refreshCampaignCommandAttack(draft: CampaignRuntimeState, engagementId: string): CampaignEngagementContext {
+    const live = draft.engagements[engagementId];
+    const context = live?.engagement.context;
+    if (!live || !context) throw new Error("The staged attack is no longer available. Return to the map to plot it again.");
+    assertCampaignCommandAttackAvailable(draft, live.engagement);
+    const current = this.buildCampaignEngagementContext({
+      engagementId, battleHexKey: context.battleHexKey, attacker: "Player",
+      frontKey: context.frontKey, objectiveKey: context.objectiveKey
+    });
+    if (!current || current.defender !== context.defender) {
+      throw new Error("Control of the target changed. Cancel this plan and choose a current approach.");
+    }
+    // Location, eligibility and exact Player formation identity are locked into the recommendation, while intelligence may have improved since staging.
+    const refreshed: CampaignEngagementContext = {
+      ...current, availableForces: context.availableForces,
+      playerForceValue: context.playerForceValue,
+      allocationCaps: { ...context.allocationCaps, shoreFireControlParty: current.allocationCaps.shoreFireControlParty ?? 0 },
+      forceRatio: current.enemyForceValue > 0 ? context.playerForceValue / current.enemyForceValue : Number.MAX_SAFE_INTEGER
+    };
+    live.engagement.context = refreshed;
+    return refreshed;
+  }
+
+  /** Claims the current segment's tactical command and selects the corresponding precombat plan. */
+  authorizeCampaignTacticalCommand(engagementId: string): { ok: true } | { ok: false; reason: string } {
+    const available = this.getCampaignTacticalCommandAvailability();
+    if (available.engagementId === engagementId && this.runtime?.activeEngagementId === engagementId) return { ok: true };
+    if (!available.available) return { ok: false, reason: "You have already taken tactical command this three-hour segment. Delegate this engagement or wait for the next segment." };
+    return this.transactCampaignEngagements(
+      `engagement:personal-command:${engagementId}`, "The theater commander took personal tactical command.",
+      (draft) => {
+        if (draft.activeEngagementId && draft.activeEngagementId !== engagementId) {
+          throw new Error("Decide the active engagement before taking command of another.");
+        }
+        const ledger = draft.engagementLedger[engagementId];
+        const live = draft.engagements[engagementId]?.engagement;
+        if (!ledger || !live) throw new Error("This engagement is no longer available.");
+        if (draft.status === "victory" || draft.status === "defeat") throw new Error("The campaign has already ended.");
+        if (ledger.package) {
+          if (draft.activeEngagementId !== engagementId || ledger.status !== "inBattle") {
+            throw new Error("The selected battle package is no longer active.");
+          }
+        } else {
+          // A previously saved active precombat plan already has a valid tactical opening. New staged plans must revalidate their exact recommendation.
+          if (live.tags.includes(CAMPAIGN_COMMAND_PLAN_TAG) || draft.activeEngagementId !== engagementId || live.attacker !== "Player") {
+            this.refreshCampaignCommandAttack(draft, engagementId);
+          }
+          planCampaignEngagement(draft, engagementId);
+        }
+        ledger.personallyCommandedSegment = draft.currentSegment;
+      }, { engagementId }
+    );
+  }
+
+  /** Discards only an uncommitted campaign attack. Committed packages retain their normal recovery path. */
+  cancelQueuedCampaignEngagement(engagementId: string): { ok: true } | { ok: false; reason: string } {
+    return this.transactCampaignEngagements(
+      `engagement:cancel:${engagementId}`, "The staged attack was cancelled.",
+      (draft) => {
+        const ledger = draft.engagementLedger[engagementId];
+        const live = draft.engagements[engagementId]?.engagement;
+        const activePlayerPlan = live?.attacker === "Player" && draft.activeEngagementId === engagementId && ledger?.status === "planned";
+        if ((!live?.tags.includes(CAMPAIGN_COMMAND_PLAN_TAG) && !activePlayerPlan) || !ledger || ledger.package) {
+          throw new Error("Only a staged, uncommitted attack can be cancelled here.");
+        }
+        delete ledger.personallyCommandedSegment;
+        draft.engagementOrder.splice(draft.engagementOrder.indexOf(engagementId), 1);
+        delete draft.engagements[engagementId];
+        if (draft.activeEngagementId === engagementId) draft.activeEngagementId = null;
+        reconcileCampaignEngagementLedger(draft);
+      }, { engagementId }
+    );
+  }
+
+  /** Dispatches exact recommended forces, or orders the committed defenders to hold with field commanders. */
+  delegateCampaignEngagement(engagementId: string): { ok: true; reportId: string } | { ok: false; reason: string } {
+    return this.resolveCampaignFieldCommand(engagementId, "delegated");
+  }
+
+  /** Evacuates a Player garrison over verified friendly routes and yields the contested position. */
+  withdrawCampaignEngagement(engagementId: string): { ok: true; reportId: string } | { ok: false; reason: string } {
+    return this.resolveCampaignFieldCommand(engagementId, "defensiveWithdrawal");
+  }
+
+  private resolveCampaignFieldCommand(
+    engagementId: string,
+    mode: NonNullable<CampaignBattleResultPackage["resolutionMode"]>
+  ): { ok: true; reportId: string } | { ok: false; reason: string } {
+    const definition = this.scenarioDefinition;
+    const source = this.runtime;
+    if (!source || !definition) return { ok: false, reason: "No campaign runtime is loaded." };
+    const ledger = source.engagementLedger[engagementId];
+    if (ledger?.resultPackage?.resolutionMode === mode && ledger.afterActionReport) {
+      return { ok: true, reportId: ledger.afterActionReport.reportId };
+    }
+    if (!source.engagements[engagementId] || !ledger || ledger.personallyCommandedSegment !== undefined
+      || this.activeBattleSave || (source.activeEngagementId && source.activeEngagementId !== engagementId)) {
+      return { ok: false, reason: "Finish the current tactical command before dispatching another engagement." };
+    }
+    if (source.status === "victory" || source.status === "defeat") return { ok: false, reason: "The campaign has already ended." };
+    if (ledger.package && (ledger.package.context.defender !== "Player" || source.activeEngagementId !== engagementId)) {
+      return { ok: false, reason: "Only an awaiting enemy attack can be delegated after forces are committed." };
+    }
+    if (mode === "defensiveWithdrawal") {
+      if (!ledger.package) return { ok: false, reason: "Choose an active enemy attack to order a withdrawal." };
+      const blocker = getCampaignDefensiveWithdrawalBlocker(source, definition, ledger.package);
+      if (blocker) return { ok: false, reason: blocker };
+    }
+    const commitment = ledger.package ? null : runCampaignRuntimeTransaction(source, `engagement:field-commit:${engagementId}`, (draft) => {
+      const context = this.refreshCampaignCommandAttack(draft, engagementId);
+      planCampaignEngagement(draft, engagementId);
+      commitCampaignEngagementPackage(draft, {
+        engagementId, expectedRevision: draft.revision, selections: getCampaignCommandAttackAllocations(context)
+      }, definition);
+      return [{ type: "stateChanged", category: "engagement", summary: "The recommended formations were committed to field command.", details: { engagementId } }];
+    });
+    if (commitment && !commitment.ok) return { ok: false, reason: commitment.error.message };
+    // A newly committed package is revision-bound. Keep the intermediate revision private until consequences also pass.
+    const committed = commitment?.state ?? source;
+    const pkg = committed.engagementLedger[engagementId]?.package;
+    if (!pkg) return { ok: false, reason: "The engagement could not retain its formation package." };
+    try {
+      const transaction = this.resolveCampaignBattleTransaction(committed, definition, pkg, null, mode);
+      if (!transaction.ok) return { ok: false, reason: transaction.error.message };
+      const report = transaction.state.engagementLedger[engagementId].afterActionReport;
+      if (!report) throw new Error("The delegated engagement did not retain a field report.");
+      this.installCampaignBattleResolution(transaction.state);
+      return { ok: true, reportId: report.reportId };
+    } catch (error) {
+      console.error("[CampaignState] Campaign delegation failed safely", error);
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   /** Marks a specific pending engagement as the one the commander is resolving next. */
   setActiveEngagementId(id: string | null): void {
     if (!this.runtime) {
@@ -2819,6 +3009,7 @@ export class CampaignState {
         const priorLedger = priorId ? draft.engagementLedger[priorId] : null;
         const priorEngagement = priorId ? draft.engagements[priorId] : null;
         if (priorLedger?.package) throw new Error("Committed battle packages cannot be cleared from precombat.");
+        if (priorLedger) delete priorLedger.personallyCommandedSegment;
         if (priorLedger?.status === "planned") priorLedger.status = "opportunity";
         if (priorEngagement?.status === "planned") priorEngagement.status = "opportunity";
         draft.activeEngagementId = null;
@@ -2849,6 +3040,7 @@ export class CampaignState {
         if (ledger.status !== "planned" && ledger.status !== "opportunity") {
           throw new Error(`The active engagement is already ${ledger.status}.`);
         }
+        delete ledger.personallyCommandedSegment;
         draft.engagementOrder.splice(0, draft.engagementOrder.length,
           ...draft.engagementOrder.filter((id) => id !== engagementId));
         delete draft.engagements[engagementId];
@@ -3796,31 +3988,50 @@ export class CampaignState {
       return { applied: false, duplicate: true, resolutionId: result.resolutionId };
     }
 
-    const sourceRuntime = this.runtime;
-    const transaction = runCampaignRuntimeTransaction(
+    const transaction = this.resolveCampaignBattleTransaction(this.runtime, this.scenarioDefinition, ledger.package, result);
+    if (!transaction.ok) throw transaction.error;
+    this.installCampaignBattleResolution(transaction.state);
+    return { applied: true, duplicate: false, resolutionId: result.resolutionId };
+  }
+
+  /** Composes the same consequence and field report transaction for played and delegated battles. */
+  private resolveCampaignBattleTransaction(
+    sourceRuntime: CampaignRuntimeState,
+    definition: CampaignScenarioDefinition,
+    battlePackage: CampaignBattlePackage,
+    tacticalResult: CampaignBattleResultPackage | null,
+    mode?: NonNullable<CampaignBattleResultPackage["resolutionMode"]>
+  ): ReturnType<typeof runCampaignRuntimeTransaction> {
+    return runCampaignRuntimeTransaction(
       sourceRuntime,
-      `engagement:resolution:${result.engagementId}:${result.resolutionId}`,
-      (draft) => {
+      `engagement:resolution:${battlePackage.engagementId}:${tacticalResult?.resolutionId ?? mode}`,
+      (draft, random) => {
+        const result = tacticalResult ?? resolveCampaignDelegatedBattle(battlePackage, random, mode);
         const consequences = applyCampaignBattleConsequences(draft, result);
         const control = applyCampaignBattleControl(
           draft,
-          this.scenarioDefinition!,
+          definition,
           result,
           consequences.report
         );
+        if (result.resolutionMode === "defensiveWithdrawal"
+          && (!control.report.controlChanged || control.report.controllerAfter !== battlePackage.context.attacker
+            || control.report.formationDispositions.some((entry) => entry.faction === "Player" && entry.disposition === "capturedNoRoute"))) {
+          throw new Error("The garrison could not withdraw safely and yield the position. Hold or take tactical command.");
+        }
         const infrastructure = applyCampaignBattleInfrastructure(
           draft,
-          this.scenarioDefinition!,
+          definition,
           result,
           consequences.report,
           control.report
         );
-        const objectives = evaluateCampaignObjectives(draft, this.scenarioDefinition!);
+        const objectives = evaluateCampaignObjectives(draft, definition);
         const report = buildCampaignAfterActionReport(
           sourceRuntime,
           draft,
-          this.scenarioDefinition!,
-          ledger.package!,
+          definition,
+          battlePackage,
           result,
           consequences.report,
           control.report,
@@ -3846,14 +4057,16 @@ export class CampaignState {
         ];
       }
     );
-    if (!transaction.ok) throw transaction.error;
-    this.runtime = transaction.state;
-    this.hydrateCompatibilityProjection(transaction.state);
+  }
+
+  /** Publishes the complete engagement outcome after every authoritative transaction has passed. */
+  private installCampaignBattleResolution(state: CampaignRuntimeState): void {
+    this.runtime = state;
+    this.hydrateCompatibilityProjection(state);
     this.activeBattleSave = null;
     this.postBattleAutosaveStatus = null;
     this.notify("engagementLedgerUpdated");
     this.notify("scenarioLoaded");
-    return { applied: true, duplicate: false, resolutionId: result.resolutionId };
   }
 
   /**

@@ -50,8 +50,8 @@ async function wheelUntilContained(page: Page, owner: Locator, target: Locator):
     const frame = await geometry(owner);
     const item = await geometry(target);
     if (item.y >= frame.y - 1 && item.bottom <= frame.bottom + 1) return;
-    const direction = item.bottom > frame.bottom ? 1 : -1;
-    await page.mouse.wheel(0, direction * 32);
+    const delta = item.bottom > frame.bottom ? item.bottom - frame.bottom : item.y - frame.y;
+    await page.mouse.wheel(0, Math.sign(delta) * Math.min(32, Math.ceil(Math.abs(delta))));
     await page.evaluate(() => new Promise<void>(resolveFrame => requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()))));
   }
   contained(await geometry(target), await geometry(owner));
@@ -497,7 +497,7 @@ for (const viewport of releaseViewports) {
     await expect(page.locator('.campaign-map-accessible-list')).toBeVisible();
   });
 
-  test(`FSG_CAM_079 ${size}: target selection and queue action complete tactical handoff`, async ({ page }, info) => {
+  test(`FSG_CAM_079 ${size}: target preview queues a decision before tactical handoff`, async ({ page }, info) => {
     await openFront(page, viewport);
     const target = page.locator('[data-campaign-front-target-choice]').first();
     const queue = page.locator('#campaignQueueEngagement');
@@ -511,6 +511,10 @@ for (const viewport of releaseViewports) {
     await target.click();
     await expect(target).toHaveAttribute('aria-pressed', 'true');
     await expect(queue).toBeEnabled();
+    const route = page.locator('#campaignHexMap .campaign-engagement-route');
+    await expect(route).toHaveCount(1);
+    await expect(route).toHaveAttribute('data-target-hex', targetHex!);
+    await expect(route.locator('.campaign-engagement-route__pulse')).toHaveCSS('animation-name', 'none');
     const selectedHexes = page.locator('.campaign-hex.selected');
     await expect(selectedHexes).toHaveCount(1);
     await expect(selectedHexes).toHaveAttribute('data-hex', targetHex!);
@@ -541,10 +545,25 @@ for (const viewport of releaseViewports) {
     contained(await geometry(queue), await geometry(page.locator('#campaignContextInspector')));
     await evidence(page, info, `selected-target-${size}`, { target: await geometry(target), queue: await geometry(queue) });
     await queue.click();
-    const confirm = page.locator('#battlePopupLayer [data-confirm-campaign-action]');
-    await expect.poll(async () => (await confirm.isVisible()) || (await page.locator('#precombatScreen').isVisible())).toBe(true);
-    if (await confirm.isVisible()) await confirm.click();
+    await expect(page.locator('#campaignScreen')).toBeVisible();
+    await expect(page.locator('#precombatScreen')).toBeHidden();
+    await expect(page.locator('#campaignInspectorStatus')).toBeAttached();
+    const engagements = page.getByRole('button', { name: /Engagements 1/ });
+    if (viewport.width <= 1120) await page.locator('[data-close-campaign-inspector]').click();
+    await engagements.click();
+    const desk = page.getByRole('dialog', { name: 'Engagements' });
+    await expect(desk).toBeVisible();
+    await expect(desk.locator('h3')).toContainText('→');
+    await expect(desk.getByText(/one engagement this three-hour turn/)).toBeVisible();
+    await expect(desk.getByText(/Recommended formations/)).toBeVisible();
+    await evidence(page, info, `engagement-desk-${size}`, await geometry(desk));
+    await desk.getByRole('button', { name: 'Take tactical command' }).click();
     await expect(page.locator('#precombatScreen')).toBeVisible();
+    if (viewport.width === 1440) {
+      await page.locator('#allocationUnitList').getByRole('button', { name: /Increase Parachute Infantry Company/ }).click();
+      await page.getByRole('button', { name: 'Commit Forces & Begin Battle' }).click();
+      await expect(page.locator('#battleScreen #battleHexMap')).toBeVisible();
+    }
   });
 }
 
@@ -588,4 +607,45 @@ test('FSG_CAM_077 640x360: body alone scrolls and exposes the last target', asyn
   await evidence(page, info, 'compact-body-scroll', { bounds: await geometry(body), owners, ancestors, outerScroll });
   await page.locator('[data-close-campaign-inspector]').click();
   await expect(page.locator('#campaignContextInspector')).toBeHidden();
+});
+
+test('FSG_CAM_112: Forces location opens on orders and collapsible details', async ({ page }, info) => {
+  await openFront(page, { width: 1440, height: 900 });
+  await page.locator('#campaignWorkspaceTab-forces').click();
+  await page.getByRole('button', { name: /Inspect 1st Battalion, 12th Infantry Regiment at Utah Beach/ }).click();
+  await page.getByRole('button', { name: 'Back to Utah Beach' }).click();
+  const inspector = page.locator('#campaignContextInspector');
+  const body = inspector.locator('.campaign-context-inspector__body');
+  await expect(inspector.locator('#campaignInspectorTitle')).toHaveText('Utah Beach');
+  await expect(inspector.getByText('Formations here (11)', { exact: true })).toBeVisible();
+  await expect(inspector.getByText('Terrain and position', { exact: true })).toBeVisible();
+  const panel = await geometry(body);
+  contained(await geometry(body.getByRole('region', { name: 'Attack plan' })), panel);
+  await expect(inspector.getByRole('button', { name: 'Queue attack' })).toBeEnabled();
+  await expect(page.locator('#campaignHexMap .campaign-engagement-route')).toHaveAttribute('data-origin-hex', '22,24');
+  await evidence(page, info, 'forces-first', { body: panel });
+});
+
+test('FSG_CAM_113: a reported enemy advance pauses for an explicit defense', async ({ page }, info) => {
+  await openFront(page, { width: 1440, height: 900 });
+  await page.locator('#campaignAdvanceMode').selectOption('segment');
+  const clock = page.locator('#campaignCommandClock');
+  const firstTime = await clock.textContent();
+  const advance = page.locator('#campaignAdvanceSegment');
+  await advance.click();
+  await expect(clock).not.toHaveText(firstTime ?? '');
+  await advance.click();
+  const desk = page.getByRole('dialog', { name: 'Engagements' });
+  await expect(desk).toBeVisible();
+  await expect(desk.getByText('Enemy offensive', { exact: true })).toBeVisible();
+  await expect(page.locator('#precombatScreen')).toBeHidden();
+  await expect(desk.getByRole('button', { name: 'Withdraw garrison' })).toBeVisible();
+  await desk.getByRole('button', { name: 'Plan reinforcements' }).click();
+  await expect(desk.getByText(/arrive after this defensive decision/)).toBeVisible();
+  await desk.getByRole('button', { name: 'Back to engagements' }).click();
+  await evidence(page, info, 'enemy-offensive-decision', await geometry(desk));
+  await desk.getByRole('button', { name: 'Order local defense' }).click();
+  await expect(desk).toBeHidden();
+  await expect(page.locator('#precombatScreen')).toBeHidden();
+  await expect(page.locator('#campaignCommandReports')).not.toHaveAccessibleName('0 unread command reports');
 });

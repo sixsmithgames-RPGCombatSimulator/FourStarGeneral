@@ -993,6 +993,7 @@ export class CampaignCommandShell {
       this.setWorkspaceExpanded(true);
     }
     this.callbacks.onWorkspaceChanged?.(workspace);
+    if (this.activeSelection?.kind === "hex") this.renderInspectorRoute();
   }
 
   private setWorkspaceExpanded(expanded: boolean): void {
@@ -2212,7 +2213,8 @@ export class CampaignCommandShell {
     if (!inspector) return;
     const shell = this.root.querySelector<HTMLElement>(".campaign-command-shell");
     if (shell) shell.dataset.hasSelection = this.activeSelection ? "true" : "false";
-    renderCampaignContextInspector(inspector, this.currentView, this.activeSelection);
+    const forcesView: boolean = this.activeWorkspace === "forces" || this.root.dataset.campaignOverlay === "forces";
+    renderCampaignContextInspector(inspector, this.currentView, this.activeSelection, forcesView);
   }
 
   private captureSheetInvoker(sheet: "workspace" | "inspector" | "timeline" | "orders"): void {

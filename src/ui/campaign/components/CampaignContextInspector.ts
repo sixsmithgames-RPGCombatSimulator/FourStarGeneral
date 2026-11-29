@@ -52,6 +52,8 @@ interface CampaignInspectorRoute {
   readonly parentRoute?: { readonly hexKey: string; readonly label: string };
 }
 
+const forcesRouteSignatures: WeakMap<HTMLElement, string> = new WeakMap();
+
 function createText(tagName: keyof HTMLElementTagNameMap, className: string, value: string): HTMLElement {
   const element = document.createElement(tagName);
   element.className = className;
@@ -67,7 +69,7 @@ export function createCampaignContextInspector(workspacePanel: HTMLElement): HTM
   inspector.innerHTML = `
     <header class="campaign-context-inspector__header">
       <div class="campaign-context-inspector__identity">
-        <span>Field report</span>
+        <span data-campaign-inspector-eyebrow>Field report</span>
         <h2 id="campaignInspectorTitle" tabindex="-1">Selection</h2>
         <div id="campaignInspectorIdentityFacts" class="campaign-context-inspector__identity-facts" role="list" hidden></div>
       </div>
@@ -95,18 +97,26 @@ export function createCampaignContextInspector(workspacePanel: HTMLElement): HTM
 export function renderCampaignContextInspector(
   inspector: HTMLElement,
   view: CampaignCommandShellView | null,
-  selection: CampaignCommandSelection
+  selection: CampaignCommandSelection,
+  forcesView = false
 ): void {
   const route = resolveInspectorRoute(view, selection);
+  const forcesFirst: boolean = forcesView && route.kind === "hex";
   const routeIdentity = `${route.kind}:${selection?.id ?? "none"}`;
-  const routeChanged = inspector.dataset.routeIdentity !== routeIdentity;
+  const routeChanged: boolean = inspector.dataset.routeIdentity !== routeIdentity
+    || (inspector.dataset.presentation === "forces") !== forcesFirst;
   inspector.dataset.routeIdentity = routeIdentity;
   inspector.dataset.selectionKind = route.kind;
   inspector.dataset.routeMode = route.mode;
-  inspector.dataset.presentation = route.presentation ?? "generic";
+  inspector.dataset.presentation = forcesFirst ? "forces" : route.presentation ?? "generic";
+  const eyebrow: HTMLElement | null = inspector.querySelector("[data-campaign-inspector-eyebrow]");
+  if (eyebrow) eyebrow.textContent = forcesFirst ? "Force report" : "Field report";
   const title = inspector.querySelector<HTMLElement>(".campaign-context-inspector__header h2");
   if (title) title.textContent = route.title;
-  renderIdentityFacts(inspector, route);
+  const formationGroups: readonly InspectorFormationGroup[] = forcesFirst
+    ? route.formationGroups ?? groupBaseFormations(route.formations ?? [])
+    : [];
+  renderIdentityFacts(inspector, route, formationGroups);
   const status = inspector.querySelector<HTMLElement>("#campaignInspectorStatus");
   if (status && routeChanged) status.textContent = `Selected ${route.title}.`;
   const body = inspector.querySelector<HTMLElement>(".campaign-context-inspector__body");
@@ -139,6 +149,10 @@ export function renderCampaignContextInspector(
   if (compatibilityActions) compatibilityActions.hidden = !showEngagementAction;
   if (actionFooter) actionFooter.hidden = !(showEngagementAction || summary);
   if (!routeContainer) return;
+  if (body && compatibilitySelection) {
+    const firstSection: HTMLElement = forcesFirst || route.kind === "front" ? compatibilitySelection : routeContainer;
+    if (body.firstElementChild !== firstSection) body.prepend(firstSection);
+  }
   const useCompatibility = route.mode === "compatibility";
   routeContainer.hidden = useCompatibility;
   if (useCompatibility) {
@@ -146,6 +160,16 @@ export function renderCampaignContextInspector(
     if (routeChanged && body) body.scrollTop = 0;
     return;
   }
+  if (forcesFirst) {
+    // Target changes and other unrelated updates must keep the player's disclosure and keyboard focus intact.
+    const signature: string = JSON.stringify(route);
+    if (!routeChanged && forcesRouteSignatures.get(routeContainer) === signature) return;
+    forcesRouteSignatures.set(routeContainer, signature);
+    renderForcesRoute(routeContainer, route, formationGroups, routeChanged);
+    if (routeChanged && body) body.scrollTop = 0;
+    return;
+  }
+  forcesRouteSignatures.delete(routeContainer);
   const content = route.presentation === "friendlyBase"
     ? renderFriendlyBaseRoute(route)
     : renderGenericRoute(route);
@@ -215,7 +239,8 @@ function createFactSections(facts: readonly InspectorFact[]): HTMLElement[] {
   });
 }
 
-function getIdentityFacts(route: CampaignInspectorRoute): readonly InspectorFact[] {
+function getIdentityFacts(route: CampaignInspectorRoute, forcesFirst = false): readonly InspectorFact[] {
+  if (forcesFirst) return route.facts.filter((fact) => fact.label === "Control").slice(0, 1);
   const isNavalTaskForce = route.facts.some((fact) => fact.label === "Type" && fact.value === "Naval task force");
   const labels = new Set(route.kind === "contact"
     ? ["State"]
@@ -227,15 +252,23 @@ function getIdentityFacts(route: CampaignInspectorRoute): readonly InspectorFact
 }
 
 /** Keeps each projected fact in one visible inspector region. */
-function getDetailFacts(route: CampaignInspectorRoute): readonly InspectorFact[] {
-  const identityFacts = new Set(getIdentityFacts(route));
+function getDetailFacts(route: CampaignInspectorRoute, forcesFirst = false): readonly InspectorFact[] {
+  const identityFacts = new Set(getIdentityFacts(route, forcesFirst));
   return route.facts.filter((fact) => !identityFacts.has(fact));
 }
 
-function renderIdentityFacts(inspector: HTMLElement, route: CampaignInspectorRoute): void {
+function renderIdentityFacts(
+  inspector: HTMLElement,
+  route: CampaignInspectorRoute,
+  groups: readonly InspectorFormationGroup[]
+): void {
   const container = inspector.querySelector<HTMLElement>("#campaignInspectorIdentityFacts");
   if (!container) return;
-  const facts = getIdentityFacts(route);
+  const facts: InspectorFact[] = [...getIdentityFacts(route, inspector.dataset.presentation === "forces")];
+  const readyGroup: InspectorFormationGroup | undefined = groups.find((group) => group.key === "ready");
+  if (readyGroup && groups.some((group) => group.formations.length > 0)) {
+    facts.unshift({ label: "Readiness", value: `${readyGroup.formations.length} ready now` });
+  }
   container.replaceChildren(...facts.map((fact) => {
     const item = document.createElement("span");
     item.setAttribute("role", "listitem");
@@ -314,6 +347,7 @@ function appendCommandPresentations(
     }
     const disclosure = document.createElement("details");
     disclosure.className = "campaign-context-inspector__command";
+    disclosure.dataset.inspectorDisclosure = JSON.stringify([group, command.commandLabel]);
     const summary = document.createElement("summary");
     const subordinateNoun = command.typeLabel.toLowerCase().includes("squadron") ? "squadron" : "unit";
     summary.append(
@@ -363,8 +397,16 @@ function renderFriendlyBaseRoute(route: CampaignInspectorRoute): HTMLElement[] {
   const presenceHeading = createText("h3", "", route.presenceHeading ?? "Assigned formations");
   presenceHeading.id = presenceTitle;
   presence.appendChild(presenceHeading);
+  appendFormationPresence(presence, route, route.formationGroups ?? []);
+  return [identity, presence];
+}
 
-  const populatedGroups = route.formationGroups?.filter((group) => group.formations.length > 0) ?? [];
+function appendFormationPresence(
+  presence: HTMLElement,
+  route: CampaignInspectorRoute,
+  groups: readonly InspectorFormationGroup[]
+): void {
+  const populatedGroups: InspectorFormationGroup[] = groups.filter((group) => group.formations.length > 0);
   populatedGroups.forEach((group) => {
     const groupElement = document.createElement("section");
     groupElement.className = "campaign-context-inspector__formation-group";
@@ -384,7 +426,50 @@ function renderFriendlyBaseRoute(route: CampaignInspectorRoute): HTMLElement[] {
   } else if (populatedGroups.length === 0) {
     presence.appendChild(createText("p", "campaign-context-inspector__empty-presence", "No formation is ready or scheduled here."));
   }
-  return [identity, presence];
+}
+
+function renderForcesRoute(
+  container: HTMLElement,
+  route: CampaignInspectorRoute,
+  groups: readonly InspectorFormationGroup[],
+  routeChanged: boolean
+): void {
+  const disclosures: HTMLDetailsElement[] = Array.from(container.querySelectorAll("details[data-inspector-disclosure]"));
+  const opened: Set<string | undefined> = new Set(
+    routeChanged ? [] : disclosures.filter((entry) => entry.open).map((entry) => entry.dataset.inspectorDisclosure)
+  );
+  const focusedDisclosure: string | undefined = routeChanged || document.activeElement?.tagName !== "SUMMARY"
+    ? undefined
+    : disclosures.find((entry) => entry.firstElementChild === document.activeElement)?.dataset.inspectorDisclosure;
+  const formationCount: number = groups.reduce((total, group) => total + group.formations.length, 0);
+  const formationLabel: string = `Formations here${formationCount ? ` (${formationCount})` : ""}`;
+  const formationDisclosure: HTMLDetailsElement = createInspectorDisclosure("formations", formationLabel);
+  appendFormationPresence(formationDisclosure, route, groups);
+  const terrain: HTMLDetailsElement = createInspectorDisclosure("terrain", "Terrain and position");
+  const detailFacts: readonly InspectorFact[] = getDetailFacts(route, true);
+  const projectedForces: InspectorFact | undefined = detailFacts.find((fact) => fact.label === "Projected forces");
+  if (projectedForces) {
+    formationDisclosure.querySelector(".campaign-context-inspector__empty-presence")?.remove();
+    formationDisclosure.append(createText("p", "campaign-context-inspector__summary", projectedForces.value));
+  }
+  terrain.append(
+    createText("p", "campaign-context-inspector__summary", route.summary),
+    ...createFactSections(detailFacts.filter((fact) => fact !== projectedForces))
+  );
+  container.replaceChildren(formationDisclosure, terrain);
+  container.querySelectorAll<HTMLDetailsElement>("details[data-inspector-disclosure]").forEach((entry) => {
+    const id: string | undefined = entry.dataset.inspectorDisclosure;
+    entry.open = opened.has(id);
+    if (id && id === focusedDisclosure) entry.querySelector("summary")?.focus({ preventScroll: true });
+  });
+}
+
+function createInspectorDisclosure(id: string, label: string): HTMLDetailsElement {
+  const disclosure: HTMLDetailsElement = document.createElement("details");
+  disclosure.className = "campaign-context-inspector__disclosure";
+  disclosure.dataset.inspectorDisclosure = id;
+  disclosure.append(createText("summary", "", label));
+  return disclosure;
 }
 
 function createFormationButton(

@@ -157,6 +157,8 @@ export interface CampaignHonorRecommendation {
 /** Immutable output of C20-022 and sole tactical input accepted by the C20-023 consequence resolver. */
 export interface CampaignBattleResultPackage {
   readonly packageVersion: 1 | typeof CAMPAIGN_BATTLE_RESULT_PACKAGE_VERSION;
+  /** Delegated outcomes use the same exact strategic bookkeeping as a played engagement. */
+  readonly resolutionMode?: "delegated" | "defensiveWithdrawal";
   readonly battlePackageId: string;
   readonly battlePackageIntegrityHash: string;
   readonly campaignId: string;

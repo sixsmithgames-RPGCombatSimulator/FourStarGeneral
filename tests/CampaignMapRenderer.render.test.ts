@@ -147,6 +147,58 @@ registerTest("FSG_CAM_101_SHIPPED_COLOCATED_MARKERS_REMAIN_INSIDE_AUTHORED_HEX",
   } finally { canvas.remove(); }
 });
 
+registerTest("CAMPAIGN_ENGAGEMENT_ROUTE_STAYS_ATTACHED_TO_AUTHORED_HEXES", () => {
+  const canvas = document.createElement("div");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.id = "campaignEngagementRouteMap";
+  canvas.appendChild(svg);
+  document.body.appendChild(canvas);
+  const renderer = new CampaignMapRenderer();
+  try {
+    const scenario = structuredClone(campaignScenarioData) as CampaignScenarioData;
+    const knowledge = createCampaignKnowledgeState(scenario, "Player", 0);
+    const view = buildCampaignMapView(scenario, knowledge, 0);
+    renderer.render(svg, canvas, view);
+    const route = { originHexKey: "24,23", targetHexKey: "24,24" };
+    const origin = renderer.getHexCenter(route.originHexKey)!;
+    const target = renderer.getHexCenter(route.targetHexKey)!;
+    const viewport = new MapViewport(`#${svg.id}`, null, 0.1);
+    viewport.setViewportRoot(renderer.getViewportRoot()!);
+    renderer.setEngagementRoutePreview(route);
+    const arrow = svg.querySelector<SVGGElement>(".campaign-engagement-route")!;
+    const path = arrow.querySelector<SVGPathElement>(".campaign-engagement-route__arrow")!;
+    const distances = path.getAttribute("d")!.match(/[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi)!.map(Number);
+    const [startX, startY, endX, endY] = distances;
+    const length = Math.hypot(target.cx - origin.cx, target.cy - origin.cy);
+    if (arrow.parentElement?.id !== "viewportRoot"
+      || arrow.dataset.originHex !== route.originHexKey || arrow.dataset.targetHex !== route.targetHexKey
+      || arrow.getAttribute("pointer-events") !== "none" || arrow.getAttribute("aria-hidden") !== "true"
+      || path.getAttribute("vector-effect") !== "non-scaling-stroke"
+      || Math.hypot(startX - origin.cx, startY - origin.cy) > length / 3
+      || Math.hypot(endX - target.cx, endY - target.cy) > length / 3) {
+      throw new Error("Attack route is detached from its actual approach and destination, or could intercept map input.");
+    }
+    viewport.setTransform(3, 80, -30);
+    renderer.setEngagementRoutePreview(route);
+    if (svg.querySelector(".campaign-engagement-route") !== arrow) {
+      throw new Error("Camera or unchanged route updates replaced the arrow and restarted its animation.");
+    }
+    renderer.render(svg, canvas, view);
+    const repainted = svg.querySelector<SVGGElement>(".campaign-engagement-route");
+    if (!repainted || repainted === arrow || repainted.parentElement?.id !== "viewportRoot") {
+      throw new Error("Rebuilding campaign map layers dropped the selected attack route.");
+    }
+    renderer.setEngagementRoutePreview({ ...route, targetHexKey: "missing" });
+    if (svg.querySelector(".campaign-engagement-route")) throw new Error("An unknown destination left a stale attack arrow.");
+    renderer.setEngagementRoutePreview(route);
+    renderer.setEngagementRoutePreview(null);
+    if (svg.querySelector(".campaign-engagement-route")) throw new Error("Clearing attack planning left a stale arrow.");
+  } finally {
+    renderer.dispose();
+    canvas.remove();
+  }
+});
+
 registerTest("FSG_CAM_102_ALL_HEX_ART_AND_FORMATIONS_SHARE_THE_CELL_CAMERA", () => {
   const canvas = document.createElement("div");
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");

@@ -180,11 +180,15 @@ function classifyMandatoryChanges(
   }
 
   if (candidate.activeEngagementId && candidate.activeEngagementId !== source.activeEngagementId) {
+    const engagement = candidate.engagements[candidate.activeEngagementId]?.engagement;
+    const enemyAdvance = engagement?.defender === "Player" && engagement.attacker !== "Player";
     alerts.push({
       severity: "decisionRequired",
       category: "engagement",
-      title: "Tactical engagement requires command",
-      detail: "Campaign automation paused at a stable tactical commitment boundary so the engagement can be reviewed and deployed.",
+      title: enemyAdvance ? "Enemy advance requires a decision" : "Engagement requires a decision",
+      detail: enemyAdvance && engagement.context
+        ? `Enemy forces attacked the friendly position at grid ${engagement.context.battleHexKey}. Order field commanders to hold or take tactical command.`
+        : "Time is paused for headquarters to review the engagement and choose how it will be commanded.",
       targetKind: "engagement",
       targetId: candidate.activeEngagementId,
       requiresStop: true

@@ -10,7 +10,7 @@
     "src/ui/screens/BattleScreen.ts": 14360,
     "src/ui/screens/PrecombatScreen.ts": 2240,
     "src/ui/airshow/AirShowDirector.ts": 1991,
-    "src/ui/screens/CampaignScreen.ts": 4437,
+    "src/ui/screens/CampaignScreen.ts": 4370,
     "src/ui/campaign/CampaignCommandShellWorkspaceProjection.ts": 96,
     "src/ui/campaign/CampaignCommandShellViewProjection.ts": 110,
     "src/ui/campaign/CampaignReportsWorkspaceProjection.ts": 192,
@@ -313,9 +313,9 @@
     },
     "src/ui/screens/CampaignScreen.ts": {
       "CampaignScreen.openRedeployModal": 359,
-      "CampaignScreen.initialize": 306,
+      "CampaignScreen.initialize": 186,
       "CampaignScreen.openProductionModal": 137,
-      "CampaignScreen.renderSelection": 172
+      "CampaignScreen.renderSelection": 150
     }
   },
   "allowedUiEngineImports": {

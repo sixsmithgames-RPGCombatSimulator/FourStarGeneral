@@ -1,0 +1,52 @@
+#campaignScreen .campaign-engagement-desk-trigger {
+  min-height: 34px;
+  padding: .35rem .6rem;
+  border: 1px solid #88744b;
+  border-radius: 5px;
+  background: #332b19;
+  color: #f8eed7;
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#campaignScreen .campaign-engagement-desk-trigger[data-urgent="true"] {
+  color: #ffb4a3;
+  border-color: #b85c4a;
+}
+
+@media (max-width: 760px) {
+  #campaignScreen .campaign-engagement-desk-trigger { max-width: 6.5rem; padding-inline: .35rem; font-size: .68rem; }
+}
+
+.campaign-engagement-desk {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: clamp(1rem, 3vw, 1.7rem);
+  border: 1px solid #736342;
+  border-radius: 12px;
+  background: #181b16;
+  color: #f8eed7;
+  box-shadow: 0 20px 80px #090b09d9;
+}
+
+.campaign-engagement-desk::backdrop { background: #090b09b8; }
+.campaign-engagement-desk h2 { margin: 0 0 .35rem; }
+.campaign-engagement-desk h3 { margin: .2rem 0 0; font-size: 1.15rem; }
+.campaign-engagement-desk p { margin: .35rem 0; line-height: 1.45; }
+.campaign-engagement-desk__availability { color: #d8cba9; }
+.campaign-engagement-desk__notice { padding: .55rem .7rem; background: #332b19; }
+.campaign-engagement-desk__list { display: grid; gap: .75rem; margin-block: 1rem; }
+.campaign-engagement-desk__list article { padding: 1rem; border: 1px solid #5b523a; border-radius: 8px; background: #20231a; }
+.campaign-engagement-desk__list article[data-kind="defense"] { border-color: #b85c4a; }
+.campaign-engagement-desk__route > span { color: #e6c37f; font-size: .75rem; font-weight: 700; text-transform: uppercase; }
+.campaign-engagement-desk [data-kind="defense"] .campaign-engagement-desk__route > span { color: #ffb4a3; }
+.campaign-engagement-desk__actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .8rem; }
+.campaign-engagement-desk button { min-height: 40px; border: 1px solid #736342; border-radius: 5px; padding: .45rem .7rem; background: #292b20; color: #f8eed7; font: inherit; cursor: pointer; }
+.campaign-engagement-desk select { max-width: 100%; min-height: 40px; padding: .4rem; border: 1px solid #736342; border-radius: 5px; background: #292b20; color: #f8eed7; font: inherit; }
+.campaign-engagement-desk button[data-engagement-action="command"] { background: #e6c37f; color: #171a14; font-weight: 700; }
+.campaign-engagement-desk button:disabled { opacity: .55; cursor: default; }
+.campaign-engagement-desk button:focus-visible { outline: 2px solid #ffdb8f; outline-offset: 2px; }

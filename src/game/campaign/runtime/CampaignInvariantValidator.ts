@@ -948,6 +948,7 @@ export function validateCampaignRuntimeState(runtime: CampaignRuntimeState, defi
   }
   const activelyCommittedFormationIds = new Set<string>();
   const activelyCommittedNavalSourceIds = new Set<string>();
+  const personallyCommandedSegments = new Set<number>();
   runtime.engagementLedgerOrder.forEach((id) => {
     const ledger = runtime.engagementLedger[id];
     if (!ledger) return;
@@ -970,6 +971,19 @@ export function validateCampaignRuntimeState(runtime: CampaignRuntimeState, defi
         path: `engagementLedger.${id}`,
         message: `Engagement ledger ${id} has invalid identity, lifecycle, or resolution receipts.`
       });
+    }
+    const commandSegment = ledger.personallyCommandedSegment;
+    if (commandSegment !== undefined) {
+      if (!Number.isInteger(commandSegment) || commandSegment < ledger.createdSegment
+        || commandSegment > runtime.currentSegment || personallyCommandedSegments.has(commandSegment)
+        || ledger.status === "cancelled" || ledger.status === "opportunity") {
+        addIssue(issues, {
+          code: "ENGAGEMENT_LEDGER_INVALID",
+          path: `engagementLedger.${id}.personallyCommandedSegment`,
+          message: "An active or completed engagement may use the only personal command slot in its campaign segment."
+        });
+      }
+      personallyCommandedSegments.add(commandSegment);
     }
     const liveEngagement = runtime.engagements[id];
     if (liveEngagement && liveEngagement.status !== ledger.status) {

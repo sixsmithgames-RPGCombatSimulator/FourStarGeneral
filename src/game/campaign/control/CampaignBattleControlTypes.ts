@@ -23,7 +23,7 @@ export interface CampaignRetreatOptionAssessment {
   readonly occupiedFormationCount: number;
   readonly distanceFromBattle: number;
   readonly legal: boolean;
-  readonly rejectionReason: "enemyControl" | "stackLimit" | "missingTile" | null;
+  readonly rejectionReason: "enemyControl" | "stackLimit" | "missingTile" | "water" | null;
 }
 
 export type CampaignFormationControlDispositionKind =

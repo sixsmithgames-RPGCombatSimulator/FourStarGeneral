@@ -114,6 +114,8 @@ export interface CampaignEngagementLedgerRecord {
   readonly engagementId: string;
   status: CampaignEngagementLedgerStatus;
   readonly createdSegment: number;
+  /** Three-hour order cycle in which the player took tactical command. Omitted by older saves. */
+  personallyCommandedSegment?: number;
   plannedRevision: number | null;
   committedRevision: number | null;
   launchedRevision: number | null;

@@ -1636,97 +1636,72 @@ registerTest("FSG_CAM_079_CAMPAIGN_CONFIRMATION_DIALOG_OWNS_FOCUS_AND_FAILS_CLOS
   });
 });
 
-registerTest("FSG_CAM_079_QUEUE_CALLER_REQUIRES_DANGER_BRIEFING_CONSENT", async ({ Given, When, Then }) => {
-  for (const danger of [{ count: 8, band: "heavy" }, { count: 12, band: "overwhelming" }] as const) {
-    const state = new CampaignState({ saveBackend: new InMemoryCampaignSaveBackend(), legacyStorage: null });
-    const { root, screen } = mountIsolatedCampaignScreen(state);
-    const scenario = buildCampaignSaveCanonicalScenario();
-    // Author opposing forces in direct contact; real knowledge fusion, not a briefing stub, assesses their strength.
-    scenario.tilePalette.playerHub.role = "fortificationLight";
-    scenario.tilePalette.botFort.forces![0].count = danger.count;
-    const battleTile = scenario.tiles.find((tile) => tile.tile === "botFort");
-    if (!battleTile) throw new Error("Danger briefing fixture lost its opposing battle tile.");
-    battleTile.battlefieldProfile = "openCountry";
-    for (const tile of scenario.tiles) tile.forces = structuredClone(scenario.tilePalette[tile.tile].forces);
-    screen.renderScenario(scenario);
-    const layer = appendCampaignPopupFixture();
-    const handoffs: Array<{ activeId: string | null; engagements: ReturnType<CampaignState["getPendingEngagements"]> }> = [];
-    screen.setQueueEngagementHandler(() => {
-      handoffs.push({ activeId: state.getActiveEngagementId(), engagements: state.getPendingEngagements() });
-    });
-    let queue: HTMLButtonElement;
-    let runtimeBefore: string;
-    let formationsBefore: ReturnType<CampaignState["getCampaignFormationRoster"]>;
-    const briefing = state.buildCampaignEngagementContext({ engagementId: "danger-fixture", battleHexKey: "1,0", attacker: "Player", frontKey: null })?.intelligenceBriefing;
+registerTest("FSG_CAM_079_ATTACK_QUEUE_PRESERVES_DANGER_AND_REQUIRES_EXPLICIT_TACTICAL_COMMAND", async ({ Given, When, Then }) => {
+  const state = new CampaignState({ saveBackend: new InMemoryCampaignSaveBackend(), legacyStorage: null });
+  const { root, screen } = mountIsolatedCampaignScreen(state);
+  const scenario = buildCampaignSaveCanonicalScenario();
+  scenario.tilePalette.playerHub.role = "fortificationLight";
+  scenario.tilePalette.botFort.forces![0].count = 8;
+  const battleTile = scenario.tiles.find((tile) => tile.tile === "botFort");
+  assert.ok(battleTile);
+  battleTile.battlefieldProfile = "openCountry";
+  for (const tile of scenario.tiles) tile.forces = structuredClone(scenario.tilePalette[tile.tile].forces);
+  screen.renderScenario(scenario);
+  let handoffs = 0;
+  screen.setQueueEngagementHandler(() => { handoffs += 1; });
+  const formationsBefore = state.getCampaignFormationRoster("Player");
+  const segmentBefore = state.getRuntimeSnapshot()?.currentSegment;
+  const desk = root.querySelector<HTMLDialogElement>(".campaign-engagement-desk");
+  assert.ok(desk);
+  // jsdom does not implement native modal entry. The browser suite exercises real dialog behavior.
+  desk.showModal = () => { desk.setAttribute("open", ""); };
+  desk.close = () => { desk.removeAttribute("open"); };
+  const trigger = root.querySelector<HTMLButtonElement>(".campaign-engagement-desk-trigger");
+  const queue = root.querySelector<HTMLButtonElement>("#campaignQueueEngagement");
+  assert.ok(trigger && queue);
 
-    await Given(`a ready Forces row beside a real ${danger.band} enemy assessment`, () => {
-      assert.ok(briefing);
-      assert.equal(briefing.resistanceBand, danger.band);
-      assert.ok(briefing.contacts.length > 0 && briefing.contacts.every((contact) => contact.strengthBand), "Danger must come from assessed faction contacts.");
-      root.querySelector<HTMLButtonElement>("[data-campaign-workspace-tab='forces']")!.click();
-      const formation = state.getCampaignFormationRoster("Player").find((entry) => entry.locationHexKey === "0,0" && entry.status === "ready");
-      assert.ok(formation);
-      const row = Array.from(root.querySelectorAll<HTMLButtonElement>("#campaignForcesWorkspaceList [data-force-id]"))
-        .find((entry) => entry.dataset.forceId === formation.id);
-      assert.ok(row, "The actual Forces row must select the exact persistent formation.");
-      row.click();
-      queue = root.querySelector<HTMLButtonElement>("#campaignQueueEngagement")!;
-      assert.ok(queue && !queue.disabled && !queue.closest("[hidden]"));
-      runtimeBefore = computeCampaignContentHash(state.getRuntimeSnapshot());
-      formationsBefore = state.getCampaignFormationRoster("Player");
-      queue.focus();
-      queue.click();
-      assert.equal(layer.classList.contains("hidden"), false, "Actual Queue must await the campaign dialog for a dangerous assessment.");
-      assert.match(layer.querySelector("[data-popup-body]")?.textContent ?? "", new RegExp(briefing.summary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-      assert.equal(handoffs.length, 0);
-      assert.deepEqual(state.getPendingEngagements(), []);
-      assert.equal(state.getActiveEngagementId(), null);
-      assert.equal(state.getActiveCampaignBattlePackage(), null);
-      assert.equal(computeCampaignContentHash(state.getRuntimeSnapshot()), runtimeBefore, "Displaying consent must not commit forces or create pending runtime state.");
-    });
+  await Given("a Forces row is selected beside a genuinely assessed heavy German position", () => {
+    root.querySelector<HTMLButtonElement>("[data-campaign-workspace-tab='forces']")!.click();
+    const formation = formationsBefore.find((entry) => entry.locationHexKey === "0,0" && entry.status === "ready");
+    assert.ok(formation);
+    const row = Array.from(root.querySelectorAll<HTMLButtonElement>("#campaignForcesWorkspaceList [data-force-id]"))
+      .find((entry) => entry.dataset.forceId === formation.id);
+    assert.ok(row);
+    row.click();
+    assert.ok(!queue.disabled && !queue.closest("[hidden]"));
+    assert.match(root.querySelector("#campaignSelectionInfo")?.textContent ?? "", /heavy resistance/);
+  });
 
-    await When("the commander cancels the actual Queue caller's confirmation", async () => {
-      const cancel = Array.from(layer.querySelectorAll<HTMLButtonElement>("[data-popup-body] button"))
-        .find((button) => button.textContent === "Return to campaign");
-      assert.ok(cancel);
-      cancel.click();
-      await Promise.resolve();
-      assert.equal(layer.classList.contains("hidden"), true);
-      assert.equal(root.inert, false);
-      assert.equal(document.activeElement, queue);
-      assert.equal(handoffs.length, 0);
-      assert.deepEqual(state.getPendingEngagements(), []);
-      assert.equal(state.getActiveEngagementId(), null);
-      assert.equal(state.getActiveCampaignBattlePackage(), null);
-      assert.equal(computeCampaignContentHash(state.getRuntimeSnapshot()), runtimeBefore, "Cancelling must leave campaign state exactly unchanged.");
-    });
+  await When("the commander stages, reviews, and cancels an attack", () => {
+    queue.click();
+    const staged = state.getPendingEngagements();
+    assert.equal(staged.length, 1);
+    assert.deepEqual(staged[0].hexKeys, ["0,0", "1,0"]);
+    assert.equal(staged[0].context?.intelligenceBriefing?.resistanceBand, "heavy");
+    assert.equal(state.getActiveEngagementId(), null);
+    assert.equal(handoffs, 0);
+    trigger.click();
+    assert.match(desk.textContent ?? "", /heavy resistance/);
+    desk.querySelector<HTMLButtonElement>("[data-engagement-action='cancel']")?.click();
+    assert.equal(state.getPendingEngagements().length, 0);
+    assert.deepEqual(state.getCampaignFormationRoster("Player"), formationsBefore);
+    desk.close();
+  });
 
-    await Then("accepting a fresh Queue request installs one engagement and hands it to tactical planning exactly once", async () => {
-      queue.click();
-      assert.equal(layer.classList.contains("hidden"), false);
-      assert.equal(handoffs.length, 0);
-      assert.equal(computeCampaignContentHash(state.getRuntimeSnapshot()), runtimeBefore);
-      const accept = layer.querySelector<HTMLButtonElement>("[data-confirm-campaign-action]");
-      assert.ok(accept);
-      accept.click();
-      accept.click();
-      await Promise.resolve();
-      assert.equal(handoffs.length, 1, "One accepted decision must cause exactly one caller handoff, even for a repeated accept gesture.");
-      const handoff = handoffs[0];
-      assert.equal(handoff.engagements.length, 1);
-      const engagement = handoff.engagements[0];
-      assert.equal(handoff.activeId, engagement.id);
-      assert.deepEqual(engagement.hexKeys, ["0,0"], "The selected formation's order origin must survive the proximity route.");
-      assert.equal(engagement.context?.battleHexKey, "1,0", "The actual caller must resolve the adjacent opposing target.");
-      assert.equal(engagement.context?.intelligenceBriefing?.resistanceBand, danger.band);
-      assert.deepEqual(engagement.context?.intelligenceBriefing, briefing);
-      assert.deepEqual(state.getPendingEngagements(), handoff.engagements);
-      assert.equal(state.getActiveCampaignBattlePackage(), null, "Consent enters tactical planning; allocation commitment still belongs to precombat.");
-      assert.deepEqual(state.getCampaignFormationRoster("Player"), formationsBefore);
-      assert.equal(root.inert, false);
-      assert.equal(layer.classList.contains("hidden"), true);
-    });
-  }
+  await Then("only explicit tactical command opens preparation without committing forces", () => {
+    queue.click();
+    trigger.click();
+    const command = desk.querySelector<HTMLButtonElement>("[data-engagement-action='command']");
+    assert.ok(command);
+    command.click();
+    command.click();
+    assert.equal(handoffs, 1);
+    assert.equal(state.getPendingEngagements().length, 1);
+    assert.equal(state.getActiveEngagementId(), state.getPendingEngagements()[0].id);
+    assert.equal(state.getActiveCampaignBattlePackage(), null);
+    assert.deepEqual(state.getCampaignFormationRoster("Player"), formationsBefore);
+    assert.equal(state.getRuntimeSnapshot()?.currentSegment, segmentBefore);
+  });
 });
 
 registerTest("FSG_CAM_079_LOAD_RECOVERY_CANCEL_PRESERVES_STATE_ACCEPT_RESUMES_EXACT_BATTLE_ONCE", async ({ Given, When, Then }) => {

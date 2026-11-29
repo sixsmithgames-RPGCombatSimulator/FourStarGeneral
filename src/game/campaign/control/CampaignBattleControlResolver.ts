@@ -32,6 +32,7 @@ import type {
   CampaignFormationSupply
 } from "../formations/campaignFormationTypes";
 import type { CampaignBattleResultPackage } from "../results/CampaignBattleResultTypes";
+import type { CampaignBattlePackage } from "../engagements/CampaignEngagementLedgerTypes";
 import {
   assertCampaignBattleConsequenceReport
 } from "../consequences/CampaignBattleConsequenceResolver";
@@ -249,13 +250,15 @@ function retreatOptions(
   definition: CampaignScenarioDefinition,
   originHexKey: string,
   battleHexKey: string,
-  faction: CampaignFactionKey
+  faction: CampaignFactionKey,
+  landOnly = false
 ): CampaignRetreatOptionAssessment[] {
   const origin = runtime.tiles[originHexKey];
   const battle = runtime.tiles[battleHexKey];
   if (!origin || !battle) return [];
   const tileOrder = new Map(runtime.tileOrder.map((key, index) => [key, index]));
   const suppliedTiles = friendlySupplyNetwork(runtime, definition, faction).reachable;
+  const waterTiles = new Set(landOnly ? definition.map.mapExtents?.waterHexes ?? [] : []);
   const options = neighbors(origin.hex).map((hex) => {
     const hexKey = axialKey(hex);
     const tile = runtime.tiles[hexKey];
@@ -272,13 +275,14 @@ function retreatOptions(
     const occupiedFormationCount = tile.formationIds.length;
     const enemyControl = tile.controller !== faction;
     const overStack = occupiedFormationCount >= CAMPAIGN_RETREAT_STACK_LIMIT;
+    const water = landOnly && (waterTiles.has(hexKey) || definition.map.tilePalette[tile.tileKey]?.role === "taskForce");
     return {
       hexKey,
       supplied: suppliedTiles.has(hexKey),
       occupiedFormationCount,
       distanceFromBattle: hexDistance(tile.hex, battle.hex),
-      legal: !enemyControl && !overStack && hexKey !== battleHexKey,
-      rejectionReason: enemyControl ? "enemyControl" as const : overStack ? "stackLimit" as const : null
+      legal: !enemyControl && !overStack && !water && hexKey !== battleHexKey,
+      rejectionReason: enemyControl ? "enemyControl" as const : overStack ? "stackLimit" as const : water ? "water" as const : null
     };
   });
   return options.sort((left, right) => {
@@ -298,6 +302,30 @@ function retreatOptions(
 
 function snapshotSupply(formation: CampaignFormationRecord): CampaignFormationSupply {
   return structuredClone(formation.supply);
+}
+
+/** Advises whether the entire visible garrison can use confirmed friendly retreat paths. */
+export function getCampaignDefensiveWithdrawalBlocker(
+  runtime: CampaignRuntimeState,
+  definition: CampaignScenarioDefinition,
+  pkg: CampaignBattlePackage
+): string | null {
+  const key = runtimeHexKeyFromOffset(pkg.context.battleHexKey);
+  const tile = key ? runtime.tiles[key] : null;
+  if (!key || tile?.controller !== "Player" || pkg.context.defender !== "Player") {
+    return "Only a friendly position under attack can be evacuated.";
+  }
+  const committedHere = new Set(pkg.formationCommitments.flatMap((entry) => (
+    entry.faction === "Player" && entry.role === "defender" && entry.sourceHexKey === key ? [entry.formationId] : []
+  )));
+  const garrison = tile.formationIds.filter((id) => runtime.formations[id]?.faction === "Player");
+  if (!garrison.length || garrison.some((id) => !committedHere.has(id))) {
+    return "The whole garrison cannot evacuate under this order. Hold or take tactical command.";
+  }
+  const capacity = retreatOptions(runtime, definition, key, key, "Player", true)
+    .filter((route) => route.legal)
+    .reduce((sum, route) => sum + CAMPAIGN_RETREAT_STACK_LIMIT - route.occupiedFormationCount, 0);
+  return capacity < garrison.length ? "Adjacent friendly positions cannot fit the whole garrison. Hold or take tactical command." : null;
 }
 
 function applyRetreatWear(formation: CampaignFormationRecord): Record<string, number> {
@@ -631,7 +659,8 @@ export function applyCampaignBattleControl(
       fatigue: formation.fatigue,
       supply: snapshotSupply(formation)
     };
-    const options = retreatOptions(runtime, definition, formation.locationHexKey, battleHexKey, formation.faction);
+    const options = retreatOptions(runtime, definition, formation.locationHexKey, battleHexKey, formation.faction,
+      result.resolutionMode === "defensiveWithdrawal");
     const destination = options.find((option) => option.legal)?.hexKey ?? null;
     if (!destination) {
       if (!retireCampaignFormation(

@@ -986,6 +986,14 @@ export function resolveCampaignSegment(
       { status: source.status, segment: source.currentSegment }
     ));
   }
+  const active = source.activeEngagementId ? source.engagementLedger[source.activeEngagementId] : null;
+  if (active?.status === "planned" && active.personallyCommandedSegment !== undefined) {
+    return rejectedBeforeTransaction(source, new CampaignRuntimeError(
+      "TRANSACTION_FAILED",
+      "Complete or cancel current tactical planning before advancing time.",
+      { engagementId: active.engagementId, segment: source.currentSegment }
+    ));
+  }
 
   let frozenViews: readonly CampaignFrozenFactionView[];
   try {

@@ -254,7 +254,9 @@ export function buildCampaignAfterActionReport(
   const enemyDeltas = result.formationDeltas.filter((entry) => entry.faction !== viewerFaction);
   const economy = consequence.economyConsequences[viewerFaction];
   const objectiveName = objectiveLabel(definition, battlePackage.engagement.objectiveKey);
-  const strategicResult = strategicResultFor(result.result, battlePackage, viewerFaction);
+  const withdrawal = result.resolutionMode === "defensiveWithdrawal";
+  const strategicResult = withdrawal && battlePackage.context.defender === viewerFaction
+    ? "withdrawal" : strategicResultFor(result.result, battlePackage, viewerFaction);
   const objectiveChanges = buildObjectiveChanges(before, after, definition);
   const decisionsRequired = buildDecisions(
     reportId,
@@ -284,8 +286,8 @@ export function buildCampaignAfterActionReport(
     infrastructureIntegrityHash: infrastructure.integrityHash,
     tacticalResult: result.result,
     strategicResult,
-    title: objectiveName ? `After action: ${objectiveName}` : `After action: ${control.battleHexKey}`,
-    summary: buildSummary(strategicResult, control, viewerFaction, personnelLost, objectiveName),
+    title: `${result.resolutionMode ? "Field command report" : "After action"}: ${objectiveName ?? control.battleHexKey}`,
+    summary: `${withdrawal ? "The garrison evacuated before battle. " : result.resolutionMode === "delegated" ? "Field commanders resolved this engagement. " : ""}${buildSummary(strategicResult, control, viewerFaction, personnelLost, objectiveName)}`,
     battleHexKey: control.battleHexKey,
     objectiveKey: battlePackage.engagement.objectiveKey,
     objectiveLabel: objectiveName,

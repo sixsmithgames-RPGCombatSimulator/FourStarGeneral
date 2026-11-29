@@ -3117,6 +3117,42 @@
   padding: 0.75rem;
 }
 
+.campaign-context-inspector[data-presentation="forces"] .selection-section:not([hidden]) {
+  padding-block: 0.75rem 0;
+}
+
+.campaign-context-inspector__disclosure {
+  min-width: 0;
+  border: 1px solid var(--campaign-color-border);
+  border-radius: var(--campaign-radius-small);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.campaign-context-inspector__disclosure > summary {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0.75rem;
+  color: var(--campaign-color-text);
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.campaign-context-inspector__disclosure > summary::marker {
+  color: var(--campaign-color-accent);
+}
+
+.campaign-context-inspector__disclosure > summary:hover,
+.campaign-context-inspector__disclosure > summary:focus-visible {
+  background: rgba(212, 173, 89, 0.07);
+}
+
+.campaign-context-inspector__disclosure[open] > :not(summary) {
+  margin-inline: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+
 .campaign-context-inspector__summary,
 .campaign-context-inspector__facts dd,
 .campaign-context-inspector__formation span,
