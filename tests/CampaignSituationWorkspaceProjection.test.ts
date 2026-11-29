@@ -279,6 +279,7 @@ registerTest("CAMPAIGN_SITUATION_WORKSPACE_PRESERVES_PRIORITY_FRONT_AND_TIMELINE
     target: {
       targetHexKey: "2,1",
       approachLabel: "Bridge approach",
+      missionType: "fortifiedAssault",
       missionLabel: "Fortified Assault",
       roleLabel: "Primary crossing",
       contactCount: 1,

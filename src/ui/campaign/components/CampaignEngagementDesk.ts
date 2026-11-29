@@ -91,9 +91,9 @@ export class CampaignEngagementDesk {
       const actions: HTMLElement = element("div");
       actions.className = "campaign-engagement-desk__actions";
       const claimed: boolean = decision.id === claimedEngagementId;
-      const command: HTMLButtonElement = actionButton(decision, "command", claimed || decision.legacyResumeOnly ? "Resume tactical preparation" : "Take tactical command");
+      const command: HTMLButtonElement = actionButton(decision, "command", claimed || decision.legacyResumeOnly ? "Resume battle briefing" : "Take tactical command");
       command.disabled = (!mayCommand && !claimed) || Boolean(decision.blockedReason);
-      const delegate: HTMLButtonElement = actionButton(decision, "delegate", decision.kind === "defense" ? "Order local defense" : "Delegate attack");
+      const delegate: HTMLButtonElement = actionButton(decision, "delegate", decision.kind === "defense" ? "Let local commanders defend" : "Let local commanders attack");
       delegate.disabled = Boolean(decision.blockedReason) || claimed;
       actions.append(command);
       if (!decision.legacyResumeOnly) actions.append(delegate);
@@ -101,7 +101,7 @@ export class CampaignEngagementDesk {
       if (decision.kind === "attack" && !decision.legacyResumeOnly) {
         actions.append(actionButton(decision, "cancel", "Cancel plan"));
       } else if (decision.kind === "defense") {
-        const withdraw: HTMLButtonElement = actionButton(decision, "withdraw", "Withdraw garrison");
+        const withdraw: HTMLButtonElement = actionButton(decision, "withdraw", "Withdraw defenders");
         withdraw.disabled = claimed || Boolean(decision.withdrawalBlockedReason);
         actions.append(withdraw, actionButton(decision, "reinforce", "Plan reinforcements"));
       }
@@ -118,9 +118,9 @@ export class CampaignEngagementDesk {
       if (decision.blockedReason) card.append(element("p", decision.blockedReason));
       else if (!decision.legacyResumeOnly) card.append(element("p", decision.kind === "defense"
         ? "Local commanders resolve the defense now. Review the result and losses in Reports."
-        : "Delegation commits the recommended formations and resolves the attack now. Taking command opens the tactical briefing."));
+        : "Local commanders use the recommended formations and resolve the attack now. Taking command opens the battle briefing so you can choose which formations to send."));
       if (decision.kind === "defense") card.append(element("p", decision.withdrawalBlockedReason
-        ?? "Withdrawing gives up this position and pulls the garrison back to friendly ground."));
+        ?? "Withdrawing gives up this position and moves its defenders back to friendly ground."));
       card.append(actions);
       return card;
     }));

@@ -20,6 +20,8 @@ import type {
   CampaignCommandTimelineView
 } from "./CampaignCommandShell";
 import type { CampaignLocationPresentation } from "./CampaignLocationPresentation";
+import type { CampaignSituationFrontAssessment } from "./CampaignEngagementPlanner";
+export type { CampaignSituationFrontAssessment, CampaignSituationFrontTargetAssessment } from "./CampaignEngagementPlanner";
 
 type Immutable<T> = T extends (...args: never[]) => unknown
   ? T
@@ -28,28 +30,6 @@ type Immutable<T> = T extends (...args: never[]) => unknown
     : T extends object
       ? { readonly [Key in keyof T]: Immutable<T[Key]> }
       : T;
-
-/** One legal front approach and the intelligence available to the commander for it. */
-export interface CampaignSituationFrontTargetAssessment {
-  /** Canonical map offset of the friendly side of the selected approach. */
-  readonly originHexKey?: string;
-  readonly targetHexKey: string;
-  readonly approachLabel: string;
-  readonly missionLabel: string;
-  readonly roleLabel: string;
-  readonly contactCount: number;
-  readonly resistanceBand: string;
-  readonly confidenceBand: string;
-  readonly explicitUnknowns: readonly string[];
-}
-
-export interface CampaignSituationFrontAssessment {
-  readonly canLaunch: boolean;
-  readonly pressureLabel: string;
-  readonly targetRequired: boolean;
-  readonly target: CampaignSituationFrontTargetAssessment | null;
-  readonly targets: readonly CampaignSituationFrontTargetAssessment[];
-}
 
 interface CampaignSituationOrderSource {
   readonly id: string;

@@ -343,9 +343,8 @@ registerTest("CAMPAIGNSCREEN_FRONT_COPY_USES_THE_LAUNCH_INTELLIGENCE_ASSESSMENT"
     if (!prepared.ok) throw new Error(prepared.reason);
     const briefing = prepared.engagement.context.intelligenceBriefing;
     if (!briefing) throw new Error("The shipped launch did not provide a Player-safe briefing.");
-    expected = briefing.resistanceBand === "unknown"
-      ? `${briefing.contacts.length} assessed contact area${briefing.contacts.length === 1 ? "" : "s"} · strength and formation count unknown · ${briefing.confidenceBand} confidence.`
-      : `${briefing.contacts.length} assessed opposing contact${briefing.contacts.length === 1 ? "" : "s"} · ${briefing.resistanceBand} resistance · ${briefing.confidenceBand} confidence.`;
+    const strength = briefing.resistanceBand === "unknown" ? "enemy strength and numbers unknown" : `${briefing.resistanceBand} resistance`;
+    expected = `${briefing.contacts.length} reported enemy position${briefing.contacts.length === 1 ? "" : "s"} · ${strength} · ${briefing.confidenceBand} confidence.`;
     assessment = (screen as any).getPlayerFrontAssessment("omaha_gold", "24,24");
   });
 
@@ -411,12 +410,12 @@ registerTest("CAMPAIGNSCREEN_MULTI_EDGE_FRONT_REQUIRES_ONE_EXPLICIT_TARGET", asy
 
   await Then("the button cannot launch a blended assessment and the selected target keeps its own identity and bands", () => {
     if (unresolved.canLaunch || !unresolved.targetRequired || unresolved.targets.length !== 2
-      || !/choose the engagement hex/i.test(unresolved.pressureLabel)) {
+      || !/choose where to attack/i.test(unresolved.pressureLabel)) {
       throw new Error(`Multi-edge assessment launched without a target: ${JSON.stringify(unresolved)}.`);
     }
     if (!resolved.canLaunch || resolved.target?.targetHexKey !== "6,6"
       || resolved.target?.missionLabel !== "Port Assault"
-      || !resolved.pressureLabel.includes("2 assessed opposing contacts · heavy resistance · low confidence")) {
+      || !resolved.pressureLabel.includes("2 reported enemy positions · heavy resistance · low confidence")) {
       throw new Error(`Explicit front target used blended or first-edge identity: ${JSON.stringify(resolved)}.`);
     }
   });
@@ -483,7 +482,7 @@ registerTest("CAMPAIGNSCREEN_MULTI_EDGE_TARGETS_ARE_VISIBLE_DIRECT_ACTIONS", asy
   await When("the front assessment renders and the commander chooses its first target", () => {
     (screen as any).renderSelection();
     const choices = selection.querySelectorAll<HTMLButtonElement>("[data-campaign-front-target-choice]");
-    if (choices.length !== 2 || !selection.textContent?.includes("Choose engagement target") || !queue.disabled) {
+    if (choices.length !== 2 || !selection.textContent?.includes("Choose attack target") || !queue.disabled) {
       throw new Error(`Multi-target actions were not directly visible before launch: '${selection.textContent ?? ""}'.`);
     }
     choices[0]?.click();

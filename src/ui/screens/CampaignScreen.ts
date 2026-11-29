@@ -222,7 +222,7 @@ export class CampaignScreen {
       const origin = engagement.hexKeys?.[0] ?? front.edges?.find((edge) => edge.opposingHexKey === engagement.context.battleHexKey)?.friendlyHexKey;
       return projectCampaignAttackTarget(engagement.context, origin, origin ? `${this.getCampaignLocationDisplayLabel(origin)} approach` : "Selected approach");
     });
-    return assessCampaignAttackTargets(assessed, requestedTargetHexKey, "No current opposing-control edge can support an attack.");
+    return assessCampaignAttackTargets(assessed, requestedTargetHexKey, "No enemy positions are in reach from this front.");
   }
 
   /** Offers only adjacent opposing positions that the state can prepare for this exact origin. */
@@ -237,7 +237,7 @@ export class CampaignScreen {
         targets.push(projectCampaignAttackTarget(context, origin, `${this.getCampaignLocationDisplayLabel(origin)} approach`));
       }
     }
-    return assessCampaignAttackTargets(targets, this.selectedFrontTargetHexKey, "Select a ready force beside an opposing position to plan an attack.");
+    return assessCampaignAttackTargets(targets, this.selectedFrontTargetHexKey, "Choose a ready force next to enemy-held ground to plan an attack.");
   }
 
   private preparePositionAttackContext(id: string, target: string): CampaignEngagementContext | null {

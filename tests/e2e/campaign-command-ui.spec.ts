@@ -622,8 +622,63 @@ test('FSG_CAM_112: Forces location opens on orders and collapsible details', asy
   const panel = await geometry(body);
   contained(await geometry(body.getByRole('region', { name: 'Attack plan' })), panel);
   await expect(inspector.getByRole('button', { name: 'Queue attack' })).toBeEnabled();
+  const missionHelp = inspector.getByRole('button', { name: /^About Line Assault/ });
+  await missionHelp.hover();
+  await expect(page.getByRole('tooltip')).toContainText('start dug in at level 2 when defenses are intact');
   await expect(page.locator('#campaignHexMap .campaign-engagement-route')).toHaveAttribute('data-origin-hex', '22,24');
   await evidence(page, info, 'forces-first', { body: panel });
+});
+
+test('Attack target mission help works with hover and keyboard without selecting a target', async ({ page }, info) => {
+  await openFront(page, { width: 1440, height: 900 });
+  const picker = page.getByRole('group', { name: 'Choose attack target' });
+  const meetingHelp = picker.getByRole('button', { name: /^About Meeting Engagement/ }).first();
+  const assaultHelp = picker.getByRole('button', { name: /^About Line Assault/ });
+  const tooltip = page.getByRole('tooltip');
+  await expect(meetingHelp).toHaveAccessibleDescription(/start without entrenchment/);
+  await meetingHelp.hover();
+  await expect(tooltip).toContainText('start without entrenchment');
+  await tooltip.hover();
+  await expect(tooltip).toBeVisible();
+  await page.locator('#campaignInspectorTitle').hover();
+  await expect(tooltip).toBeHidden();
+
+  const assault = picker.getByRole('button', { name: /Utah Beach approach, Line Assault/ });
+  await assault.focus();
+  await assault.press('Tab');
+  await expect(assaultHelp).toBeFocused();
+  await expect(tooltip).toContainText('start dug in at level 2 when defenses are intact');
+  contained(await geometry(tooltip), await geometry(page.locator('html')));
+  await evidence(page, info, 'mission-help-desktop', await geometry(tooltip));
+  await assaultHelp.press('Escape');
+  await expect(tooltip).toBeHidden();
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('[aria-pressed="true"]')).toHaveCount(0);
+  const queue = page.getByRole('button', { name: 'Queue attack' });
+  await expect(queue).toBeDisabled();
+  await expect(queue).toHaveAccessibleDescription('Choose an attack target on this front to enable Queue attack.');
+  await assault.click();
+  await expect(assault).toHaveAttribute('aria-pressed', 'true');
+  await expect(queue).toBeEnabled();
+});
+
+test.describe('Touch mission help', () => {
+  test.use({ hasTouch: true });
+
+  test('shows and dismisses mission help in the compact target picker', async ({ page }, info) => {
+    await openFront(page, { width: 640, height: 360 }, true);
+    const picker = page.getByRole('group', { name: 'Choose attack target' });
+    const help = picker.getByRole('button', { name: /^About Line Assault/ });
+    const tooltip = page.getByRole('tooltip');
+    await help.tap();
+    await expect(tooltip).toContainText('start dug in at level 2');
+    contained(await geometry(tooltip), await geometry(page.locator('html')));
+    await evidence(page, info, 'mission-help-touch', await geometry(tooltip));
+    await help.tap();
+    await expect(tooltip).toBeHidden();
+    await expect(picker.locator('[aria-pressed="true"]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Queue attack' })).toBeDisabled();
+  });
 });
 
 test('FSG_CAM_113: a reported enemy advance pauses for an explicit defense', async ({ page }, info) => {
@@ -639,12 +694,12 @@ test('FSG_CAM_113: a reported enemy advance pauses for an explicit defense', asy
   await expect(desk).toBeVisible();
   await expect(desk.getByText('Enemy offensive', { exact: true })).toBeVisible();
   await expect(page.locator('#precombatScreen')).toBeHidden();
-  await expect(desk.getByRole('button', { name: 'Withdraw garrison' })).toBeVisible();
+  await expect(desk.getByRole('button', { name: 'Withdraw defenders' })).toBeVisible();
   await desk.getByRole('button', { name: 'Plan reinforcements' }).click();
   await expect(desk.getByText(/arrive after this defensive decision/)).toBeVisible();
   await desk.getByRole('button', { name: 'Back to engagements' }).click();
   await evidence(page, info, 'enemy-offensive-decision', await geometry(desk));
-  await desk.getByRole('button', { name: 'Order local defense' }).click();
+  await desk.getByRole('button', { name: 'Let local commanders defend' }).click();
   await expect(desk).toBeHidden();
   await expect(page.locator('#precombatScreen')).toBeHidden();
   await expect(page.locator('#campaignCommandReports')).not.toHaveAccessibleName('0 unread command reports');

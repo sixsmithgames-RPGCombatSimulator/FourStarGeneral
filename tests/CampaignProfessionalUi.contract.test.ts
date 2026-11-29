@@ -541,7 +541,6 @@ registerTest("FSG_CAM_044_BLOCKED_RECONSTRUCTION_REASON_OWNS_THE_BASE_ACTION_SUM
 registerTest("FSG_CAM_112_CAMPAIGN_MAP_HAS_ONE_NAVIGATION_MODEL_AND_EXPLAINS_DISABLED_ORDERS", async ({ Given, When, Then }) => {
   const shellMarkup = readWorkspaceSource("index.html");
   const overlaySource = readWorkspaceSource("src/ui/campaign/components/CampaignMapOverlayController.ts");
-  const screenSource = readWorkspaceSource("src/ui/screens/CampaignScreen.ts");
   await Given("the campaign command shell exposes map navigation and a contextual engagement order", () => {});
   await When("the shipped map/search/action contract is inspected", () => {});
   await Then("camera controls own navigation, location search is plainly named, and a blocker is visible and associated", () => {
@@ -551,7 +550,7 @@ registerTest("FSG_CAM_112_CAMPAIGN_MAP_HAS_ONE_NAVIGATION_MODEL_AND_EXPLAINS_DIS
     const reasonMarkup = reasonId
       ? shellMarkup.match(new RegExp(`<[^>]+id="${reasonId}"[^>]*>[\\s\\S]*?<\\/[^>]+>`))?.[0] ?? ""
       : "";
-    const writesPreciseReason = /Select an eligible opposing hex/i.test(`${screenSource} ${reasonMarkup}`);
+    const writesPreciseReason = /Choose an attack target to enable Queue attack/i.test(reasonMarkup);
     const findLocationLabel = /Find location/.test(overlaySource)
       && !/this\.listToggle\.textContent\s*=\s*`?\$\{[^}]*Map list/.test(overlaySource);
     if (!/overflow\s*:\s*(?:hidden|clip)/.test(viewportRule)

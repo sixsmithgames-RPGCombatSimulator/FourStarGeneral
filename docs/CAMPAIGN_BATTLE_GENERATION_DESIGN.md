@@ -18,11 +18,13 @@ Mission type is computed from the defender tile's palette role, the attacker, an
 | Defender tile role | Mission type | Notes |
 | --- | --- | --- |
 | `fortificationHeavy` | Fortified Assault | Defenders entrenched 3; engineer-favored |
-| `fortificationLight` | Line Assault | Defenders entrenched 2 |
+| `fortificationLight` | Line Assault | Defenders entrenched 2 when fortifications are intact |
 | `navalBase` | Port Assault | Coastal template; naval gunfire support eligible |
 | `airbase` | Airfield Raid | Objective: hangars/strip; defender air scrambles |
 | `logisticsHub` | Depot Raid | Objective: depot tiles; victory yields supply bonus |
-| `region` / neutral | Meeting Engagement | Symmetric open-ground template |
+| `region` / neutral | Meeting Engagement | Defenders start with 0 entrenchment |
+
+The campaign attack picker shows an info button beside each mission type. Hover, focus, or tap it to read about starting enemy defenses before choosing a target. The same help appears in the attack plan when there is only one eligible target.
 
 Modifiers, applied on top of the base type: **Amphibious** when the attacking forces' staging tiles are separated from the target by water hexes (`mapExtents.waterHexes`) — landing-craft framing, no player artillery baseline; **Counterattack** when the Bot is the attacker — the mission family inverts to a defense (Hold the Line, Port Defense, etc.) using the same table from the defender's perspective. C20-033 now implements this orientation through exact attacker/defender commitments, swapped deployment/objective sides, offensive Bot doctrine, and locked Player defensive deployment.
 

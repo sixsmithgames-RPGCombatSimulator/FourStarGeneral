@@ -6,6 +6,7 @@ import type {
   CampaignCommandShellView,
   CampaignCommandStrategicGeographyView
 } from "../CampaignCommandShell";
+import { bindCampaignMissionHelp } from "../CampaignEngagementPlanner";
 import type { CampaignCommandSelection } from "../CampaignCommandUIState";
 import { isCampaignGridReferenceLabel, type CampaignLocationPresentation } from "../CampaignLocationPresentation";
 
@@ -91,6 +92,7 @@ export function createCampaignContextInspector(workspacePanel: HTMLElement): HTM
   // only the concise primary engagement action occupies the bounded footer.
   if (selection) inspector.querySelector(".campaign-context-inspector__body")?.appendChild(selection);
   if (action) actionFooter?.appendChild(action);
+  bindCampaignMissionHelp(inspector, workspacePanel.closest(".campaign-command-shell"));
   return inspector;
 }
 
@@ -280,9 +282,9 @@ function renderIdentityFacts(
 }
 
 function getUnavailableEngagementReason(route: CampaignInspectorRoute): string {
-  if (route.kind === "front") return "Select an eligible opposing hex along this front to prepare an engagement order.";
-  if (route.kind === "formation") return "This formation cannot receive an engagement order in its current command state.";
-  return "Select a friendly position with a ready formation beside opposing control.";
+  if (route.kind === "front") return "Choose an attack target on this front to enable Queue attack.";
+  if (route.kind === "formation") return "This formation isn’t available to attack. Select a ready formation.";
+  return "Choose a position with a ready formation next to enemy-held ground.";
 }
 
 /** Keeps the grid subordinate and avoids repeating a place already used as the heading. */

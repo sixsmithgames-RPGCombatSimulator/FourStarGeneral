@@ -35,7 +35,7 @@
     "src/game/battle/combat/BattleAttackOutcomeProjection.ts": 215,
     "src/game/battle/air/AirCombatContracts.ts": 181,
     "src/rendering/UnitStackPresentation.ts": 186,
-    "src/ui/campaign/CampaignSituationWorkspaceProjection.ts": 502,
+    "src/ui/campaign/CampaignSituationWorkspaceProjection.ts": 482,
     "src/game/battle/combat/BattleRetaliationProjection.ts": 182,
     "src/rendering/AirShowCombatPassGeometry.ts": 815,
     "src/ui/campaign/CampaignOperationsWorkspaceProjection.ts": 304,
