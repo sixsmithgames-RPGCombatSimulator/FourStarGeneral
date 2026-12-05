@@ -189,3 +189,14 @@ export function renderWeaponStatusEffects(damage: BattleDamageProjection | null 
       </div>
     `;
 }
+
+/** Presents per-shot accuracy without rounding a positive chance down to zero. */
+export function formatShotAccuracy(percent: number): string {
+  if (percent > 0 && percent < 0.1) return "<0.1%";
+  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(percent)}%`;
+}
+
+/** Keeps a low-volume volley distinguishable from a forecast of no contacts. */
+export function formatExpectedContacts(contacts: number): string {
+  return contacts > 0 && contacts < 0.01 ? "<0.01" : contacts.toFixed(2);
+}

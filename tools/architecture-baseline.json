@@ -1,14 +1,14 @@
 {
   "version": 1,
   "lineBudgets": {
-    "src/game/GameEngine.ts": 17818,
+    "src/game/GameEngine.ts": 17813,
     "src/rendering/HexMapRenderer.ts": 6462,
     "src/rendering/HexMapLayout.ts": 77,
     "src/rendering/PrecombatMiniMapRenderer.ts": 94,
     "src/rendering/TerrainFillPalette.ts": 50,
     "src/rendering/ViewportTransform.ts": 58,
-    "src/ui/screens/BattleScreen.ts": 14360,
-    "src/ui/screens/PrecombatScreen.ts": 2240,
+    "src/ui/screens/BattleScreen.ts": 14260,
+    "src/ui/screens/PrecombatScreen.ts": 2202,
     "src/ui/airshow/AirShowDirector.ts": 1991,
     "src/ui/screens/CampaignScreen.ts": 4370,
     "src/ui/campaign/CampaignCommandShellWorkspaceProjection.ts": 96,
@@ -295,12 +295,12 @@
       "HexMapRenderer.playAttackSequence": 285
     },
     "src/ui/screens/BattleScreen.ts": {
-      "BattleScreen.promptAttackConfirmation": 511,
+      "BattleScreen.promptAttackConfirmation": 509,
       "BattleScreen.syncAirMissionLogs": 233,
       "BattleScreen.executePendingAttack": 207,
       "BattleScreen.playBotTurnAnimations": 166,
       "BattleScreen.syncTutorialPhaseWithCurrentContext": 371,
-      "BattleScreen.bindPanelEvents": 223,
+      "BattleScreen.bindPanelEvents": 174,
       "BattleScreen.playAirOperations": 127,
       "BattleScreen.playMissionAirInterceptEvent": 169,
       "BattleScreen.announceAirInterceptEngagement": 211,

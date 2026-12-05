@@ -659,7 +659,8 @@ export class DeploymentState {
       if (engineRemaining === undefined) {
         const deployedCount = placementCounts.get(entry.key) ?? 0;
         const totalBudget = this.getUnitCount(entry.key);
-        const isExpectedExhaustion = totalBudget > 0 && deployedCount === totalBudget;
+        const isExpectedExhaustion = totalBudget > 0 && (deployedCount === totalBudget ||
+          (engine.phase !== "deployment" && deployedCount > totalBudget));
         // A reserve snapshot naturally omits a key after its final formation is placed. Warn only
         // when the engine cannot be reconciled with the complete committed allocation.
         if (!isExpectedExhaustion && !this.hasLoggedExhaustedWarning.has(entry.key)) {

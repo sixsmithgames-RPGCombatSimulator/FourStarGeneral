@@ -12,7 +12,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "budget_overview",
     title: "Welcome To Training",
     content:
-      "Welcome, General. Requisition points (RP) are the budget for the formations and supplies you take into battle.",
+      "Requisition points (RP) pay for formations and supplies. A Supply Convoy is already assigned. Use the remaining budget to build your force.",
     highlightSelector: "#precombatBudgetPanel",
     position: "left",
     arrowDirection: "right",
@@ -22,7 +22,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "unit_categories",
     title: "Choose Your Force",
     content:
-      "Build a balanced force with infantry, armor, engineers, reconnaissance, air defense, artillery, and logistics.",
+      "Infantry holds ground, armor delivers firepower, and support keeps them fighting. Continue to requisition your first battalions.",
     highlightSelector: "#allocationUnitList, #allocationSupportList, #allocationLogisticsList",
     position: "right",
     arrowDirection: "left",
@@ -33,8 +33,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "select_infantry",
     title: "Form The Line",
     content:
-      "Add three Infantry Battalions. They hold ground and anchor the front.",
-    highlightSelector: "[data-key='infantry']",
+      "Use the + on Infantry Battalion to requisition three battalions. They hold ground and anchor the front.",
+    highlightSelector: "button[data-key='infantry'][data-action='increment']",
     position: "right",
     arrowDirection: "left",
     waitForAction: true,
@@ -44,8 +44,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "select_tanks",
     title: "Attach Armor",
     content:
-      "Add one Medium Tank Company, one Heavy Tank Company, and one Tank Destroyer Company. The marker will move to each company in turn.",
-    highlightSelector: "[data-key='tank'][data-quantity='0'], [data-key='heavyTankCompany'][data-quantity='0'], [data-key='tankDestroyerCompany'][data-quantity='0']",
+      "Use the marked + to requisition one Medium Tank Company, one Heavy Tank Company, and one Tank Destroyer Company.",
+    highlightSelector: ":is([data-key='tank'], [data-key='heavyTankCompany'], [data-key='tankDestroyerCompany'])[data-quantity='0'] button[data-action='increment']",
     position: "right",
     arrowDirection: "left",
     highlightFirstMatch: true,
@@ -57,7 +57,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title: "Bring Engineers",
     content:
       "Add one Engineering Corps. Engineers dig in, breach obstacles, and fortify key hexes.",
-    highlightSelector: "[data-key='engineer']",
+    highlightSelector: "button[data-key='engineer'][data-action='increment']",
     position: "right",
     arrowDirection: "left",
     waitForAction: true,
@@ -68,7 +68,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title: "Cover The Rear",
     content:
       "Add one Flak Battery. Keep base camp and supply routes under air cover.",
-    highlightSelector: "[data-key='flakBattery']",
+    highlightSelector: "button[data-key='flakBattery'][data-action='increment']",
     position: "right",
     arrowDirection: "left",
     waitForAction: true,
@@ -79,7 +79,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title: "Send Recon",
     content:
       "Add one Recon Bike Patrol. It moves quickly and spots enemy positions, but carries little armor or firepower.",
-    highlightSelector: "[data-key='reconBike']",
+    highlightSelector: "button[data-key='reconBike'][data-action='increment']",
     position: "right",
     arrowDirection: "left",
     waitForAction: true,
@@ -90,7 +90,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title: "Add Artillery",
     content:
       "Add one Howitzer Battery. It deploys on the map and fires as part of your field force.",
-    highlightSelector: "[data-key='howitzer']",
+    highlightSelector: "button[data-key='howitzer'][data-action='increment']",
     position: "right",
     arrowDirection: "left",
     waitForAction: true,
@@ -101,7 +101,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title: "Stock Shells",
     content:
       "Add one Ammunition Dump. Without ammo, your guns fall silent.",
-    highlightSelector: "[data-key='ammo']",
+    highlightSelector: "button[data-key='ammo'][data-action='increment']",
     position: "left",
     arrowDirection: "right",
     waitForAction: true,
@@ -111,10 +111,11 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "select_fuel",
     title: "Recovery Teams",
     content:
-      "Add one Medical Detachment and one Recovery & Repair Section. Treat casualties and recover damaged vehicles during the fight.",
-    highlightSelector: "[data-key='medic'], [data-key='maintenance']",
+      "Use the marked + to add a Medical Detachment and a Recovery & Repair Section. They treat casualties and recover damaged vehicles.",
+    highlightSelector: ":is([data-key='medic'], [data-key='maintenance'])[data-quantity='0'] button[data-action='increment']",
     position: "left",
     arrowDirection: "right",
+    highlightFirstMatch: true,
     waitForAction: true,
     actionLabel: "Continue"
   },
@@ -172,8 +173,9 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "base_camp",
     title: "Establish Base Camp",
     content:
-      "Click Zone Alpha in the deployment list to center the camera. Pick one highlighted hex, then click Assign Base Camp.",
-    highlightSelector: "#battleMapCanvas, #assignBaseCamp",
+      "Choose a marked land hex in Zone Alpha, then click Assign Base Camp. Your convoys draw supplies from camp.",
+    highlightSelector: "body:not(:has(#assignBaseCamp:enabled)) #battleMapCanvas .hex-cell.deployment-zone, #assignBaseCamp:enabled",
+    highlightFirstMatch: true,
     position: "right",
     arrowDirection: "left",
     waitForAction: true,
@@ -183,7 +185,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "place_units",
     title: "Place The Line",
     content:
-      "Choose a deployment mode. You can also place units one by one for full control.",
+      "Click Deploy Evenly to spread the force across Zone Alpha, or Deploy Grouped to keep it together. For individual placement, select a reserve and choose an open hex.",
     highlightSelector: "#autoDeployEvenly, #autoDeployGrouped",
     position: "top",
     arrowDirection: "down",
@@ -216,7 +218,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "active_group_units",
     title: "Choose A Formation",
     content:
-      "Click the highlighted Recon Bike Patrol. It moves first in this training battle.",
+      "Click the highlighted Recon Bike Patrol. It is ready to scout with the current group.",
     highlightSelector: "#battleMapCanvas [data-tutorial-guided-hex='true']",
     position: "right",
     arrowDirection: "left",
@@ -228,7 +230,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "movement_intro",
     title: "Scout Ahead",
     content:
-      "Recon moves quickly and sees far, but is lightly armed. Drag or scroll the map, then move to the highlighted green hex. Other green outlines are legal moves.",
+      "Recon moves quickly and is lightly armed. Click the spotlighted green hex to scout ahead. Other green outlines are legal moves. To inspect the map, right-drag or swipe to pan and scroll or pinch to zoom.",
     highlightSelector: "#battleMapCanvas [data-tutorial-guided-hex='true']",
     position: "right",
     arrowDirection: "left",
@@ -238,14 +240,14 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     phase: "enemy_activation",
-    title: "Enemy Response",
+    title: "After The Move",
     content:
-      "The enemy now answers with formations in the same initiative band. Watch the map; command returns when their movement is complete.",
+      "Your patrol has moved. Watch for enemy movement and check the initiative rail for the next ready formation.",
     highlightSelector: ".enhanced-initiative-turn-controls [data-initiative-status], .initiative-turn-controls-container [data-initiative-status], [data-initiative-status], .battle-activity-log",
     highlightFirstMatch: true,
     position: "bottom",
     arrowDirection: "up",
-    indicatorLabel: "Enemy Movement",
+    indicatorLabel: "Recon Drill",
     waitForAction: true,
     actionLabel: "Continue"
   },
@@ -266,7 +268,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title: "Open The Order Card",
     content:
       "The compact card shows readiness at a glance. Click Expand to open the engineer's full order card.",
-    highlightSelector: "#battleIntelOverlay, #battleIntelOverlayToggle",
+    highlightSelector: "#battleIntelOverlayToggle",
     position: "right",
     arrowDirection: "left",
     indicatorLabel: "Engineer Drill",
@@ -277,7 +279,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "engineer_orders",
     title: "Build Fortifications",
     content:
-      "Click Fortify. Then choose the marked edge facing the nearest enemy.",
+      "Click Fortify. Then choose the marked edge facing the nearest enemy. Fortifications protect this position from fire across that edge.",
     highlightSelector: "body:not(:has(#battleFortificationFacing:not(.hidden))) #battleIntelOverlay [data-selection-action='fortifications'], #battleFortificationFacing:not(.hidden) [data-fortification-recommended='true']",
     highlightFirstMatch: true,
     position: "right",
@@ -290,7 +292,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "enemy_response",
     title: "Enemy Response",
     content:
-      "Enemy formations in this band now act. Watch their movement; your infantry group is next.",
+      "Your engineers have built the fortification. Watch the enemy response and check the initiative rail for your next group.",
     highlightSelector: ".enhanced-initiative-turn-controls [data-initiative-status], .initiative-turn-controls-container [data-initiative-status], [data-initiative-status], .battle-activity-log",
     highlightFirstMatch: true,
     position: "bottom",
@@ -303,7 +305,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "artillery_support_intro",
     title: "Artillery Support",
     content:
-      "Corps Artillery is ready off-map. Choose an observer, then send the fire mission.",
+      "Corps Artillery is ready off-map. A friendly observer with sight of the target can direct its fire.",
     highlightSelector: "#battleMapCanvas",
     showSpotlight: false,
     position: "right",
@@ -328,7 +330,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "artillery_intro",
     title: "Call Artillery",
     content:
-      "The order card shows when shells arrive. Click the highlighted artillery order, then choose a highlighted enemy hex.",
+      "Click Call Corps Artillery Group and choose a marked enemy hex. The order card shows when shells arrive. A crosshair marks the target.",
     highlightSelector: "#battleIntelOverlay [data-selection-action='callArtillery']",
     position: "right",
     arrowDirection: "left",
@@ -338,14 +340,14 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     phase: "post_artillery_enemy_response",
-    title: "Enemy Response",
+    title: "Strike Scheduled",
     content:
-      "Enemy formations now act. Watch the map; command returns to the next friendly group when they finish.",
+      "Corps Artillery has a target. Check the initiative rail to see which group is ready while the strike is pending.",
     highlightSelector: ".enhanced-initiative-turn-controls [data-initiative-status], .initiative-turn-controls-container [data-initiative-status], [data-initiative-status], .battle-activity-log",
     highlightFirstMatch: true,
     position: "bottom",
     arrowDirection: "up",
-    indicatorLabel: "Enemy Movement",
+    indicatorLabel: "Artillery Drill",
     waitForAction: true,
     actionLabel: "Continue"
   },
@@ -353,7 +355,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "select_attack_unit",
     title: "Select A Firing Unit",
     content:
-      "Another formation has a clear shot. Click the highlighted friendly unit to prepare its fire order.",
+      "Click the highlighted friendly formation. It has a target in range and can fire now.",
     highlightSelector: "#battleMapCanvas [data-tutorial-guided-hex='true']",
     position: "right",
     arrowDirection: "left",
@@ -365,7 +367,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "attack_intro",
     title: "Fire Orders",
     content:
-      "Red outlines mark enemy formations in range. Click one, review the fire report, then confirm the attack.",
+      "Choose a red-outlined enemy hex. Review the projected damage and return fire, then click Attack to commit the order.",
     highlightSelector: "#battleMapCanvas .hex-cell.attack-target-highlight, #battleMapCanvas .hex-tile.attack-target-highlight",
     showSpotlight: false,
     position: "right",
@@ -378,7 +380,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "spend_activation",
     title: "Advance Initiative",
     content:
-      "This group has finished its lesson. Click Next Group to bring the next formations forward.",
+      "Check the Activity Log for the result. When Next Group is available, click it to pass initiative.",
     highlightSelector: ".enhanced-initiative-turn-controls .group-advance-btn",
     position: "right",
     arrowDirection: "left",
@@ -390,7 +392,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "round_handoff",
     title: "Initiative Advances",
     content:
-      "The next initiative groups are moving. Watch the field; your armor will receive orders when its turn arrives.",
+      "Watch the field as initiative passes. The rail will show when a friendly formation is ready to lay smoke.",
     highlightSelector: ".enhanced-initiative-turn-controls [data-initiative-status], .battle-activity-log",
     highlightFirstMatch: true,
     position: "bottom",
@@ -403,7 +405,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "select_smoke_unit",
     title: "Choose A Smoke Unit",
     content:
-      "Click the highlighted armored formation. Tanks and artillery can lay close smoke screens; infantry cannot.",
+      "Click the highlighted friendly formation. It can lay a smoke screen to block enemy sight across a hex edge.",
     highlightSelector: "#battleMapCanvas [data-tutorial-guided-hex='true']",
     position: "right",
     arrowDirection: "left",
@@ -428,7 +430,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     phase: "complete",
     title: "Ready For Battle",
     content:
-      "Good luck, General{generalName}.",
+      "The smoke screen is in place. Check the objective and initiative rail, then choose a ready formation and issue its next order. Good luck, General{generalName}.",
     position: "center",
     indicatorLabel: "Training Complete",
     actionLabel: "Dismiss"

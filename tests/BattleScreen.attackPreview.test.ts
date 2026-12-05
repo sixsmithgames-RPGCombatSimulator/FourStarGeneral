@@ -4,6 +4,17 @@ import { BattleScreen } from "../src/ui/screens/BattleScreen";
 import type { AttackResult } from "../src/core/Combat";
 import type { Axial, ScenarioUnit } from "../src/core/types";
 import { ensureDeploymentState } from "../src/state/DeploymentState";
+import { formatExpectedContacts, formatShotAccuracy } from "../src/ui/presentation/BattleDamagePresentation";
+
+registerTest("FIRE_FORECAST_DISTINGUISHES_SMALL_POSITIVE_CHANCES_FROM_NO_CONTACT", async ({ Then }) => {
+  await Then("zero remains zero and low positive forecasts stay visibly positive", () => {
+    const labels = [0, 0.004, 0.24, 22.38705].map(formatShotAccuracy);
+    if (labels.join(",") !== "0%,<0.1%,0.2%,22.4%" || formatExpectedContacts(0.002) !== "<0.01" ||
+      formatExpectedContacts(0.04) !== "0.04") {
+      throw new Error(`Forecast precision must distinguish no hit chance from a low one. Received ${labels.join(", ")}.`);
+    }
+  });
+});
 
 registerTest("BATTLESCREEN_ATTACK_DIALOG_EXPLAINS_AT_GUN_RANGE_AND_PENETRATION_MATH", async ({ Given, When, Then }) => {
   const root = document.createElement("div");
@@ -187,6 +198,8 @@ registerTest("BATTLESCREEN_ATTACK_DIALOG_EXPLAINS_AT_GUN_RANGE_AND_PENETRATION_M
       "Hard attack 50",
       "AP 10",
       "Range table 18.0%",
+      "Hit chance per shot 22.4%",
+      "Chance for each shot. The readiness forecast covers the whole volley.",
       "Unit accuracy x1.00 (55/55)",
       "x Signature 1.15 (large)",
       "Hard attack x1.00 (50/50)",
@@ -444,7 +457,7 @@ registerTest("BATTLESCREEN_ATTACK_DIALOG_USES_RESOLVED_FORMATION_LABEL_AND_DECIM
     if (!previewText.includes("Your Medium Tank Company")) {
       throw new Error(`Expected attacker label to use deployment label, received '${previewText}'.`);
     }
-    if (!previewText.includes("Expected Hits 0.6 impacts")) {
+    if (!previewText.includes("Expected Hits 0.60 impacts")) {
       throw new Error(`Expected decimal expected-hits display, received '${previewText}'.`);
     }
   });

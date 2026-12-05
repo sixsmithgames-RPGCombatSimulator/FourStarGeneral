@@ -272,7 +272,7 @@ registerTest("SMOKE_ACTION_DELEGATES_FROM_GENERIC_MODIFICATION_PATH", async ({ T
     facing: "NE" as ScenarioUnit["facing"]
   };
 
-  const { engine } = createEngine([smokeTank]);
+  const { engine, config } = createEngine([smokeTank]);
   const before = engine.getUnitCommandState(smokeTank.hex, smokeTank.unitId);
   if (!before?.canLaySmoke || !before.buildModificationAvailability.smoke.available) {
     throw new Error(`Expected a fresh tank to be able to lay smoke, received ${JSON.stringify(before)}.`);
@@ -329,9 +329,27 @@ registerTest("SMOKE_ACTION_DELEGATES_FROM_GENERIC_MODIFICATION_PATH", async ({ T
     throw new Error("Expected second smoke action in the same turn to be rejected.");
   }
 
+  const nextHex = engine.getReachableHexes(smokeTank.hex, smokeTank.unitId)
+    .find(hex => hexDistance(smokeTank.hex, hex) === 1);
+  if (!nextHex) throw new Error("Expected a legal neighboring hex after smoke.");
+  const movement = engine.moveUnit(smokeTank.hex, nextHex, smokeTank.unitId);
+  if (movement.unit.ammo !== 2 || engine.getUnitCommandState(nextHex, smokeTank.unitId)?.canLaySmoke !== false) {
+    throw new Error("Moving in the same turn must preserve both the ammo debit and the spent smoke order.");
+  }
+  const restored = GameEngine.fromSerialized(config, JSON.parse(JSON.stringify(engine.serialize())));
+  if (restored.getUnitCommandState(nextHex, smokeTank.unitId)?.canLaySmoke !== false ||
+    restored.buildHexModification(nextHex, "smoke", "W", smokeTank.unitId) ||
+    restored.getHexModifications(nextHex).some(modification => modification.type === "smoke") ||
+    restored.serialize().playerPlacements[0]?.ammo !== 2) {
+    throw new Error("A loaded battle must reject a second screen and preserve the original ammo balance.");
+  }
+
   engine.endTurn();
   if (engine.getHexModifications(smokeTank.hex).some((modification) => modification.type === "smoke")) {
     throw new Error("Expected smoke to expire at the start of the next player turn.");
+  }
+  if (engine.getUnitCommandState(nextHex, smokeTank.unitId)?.canLaySmoke !== true) {
+    throw new Error("Expected the smoke order to become available again on the next turn.");
   }
 
   await Then("smoke behaves as a smoke action through both engine entry points", () => {});

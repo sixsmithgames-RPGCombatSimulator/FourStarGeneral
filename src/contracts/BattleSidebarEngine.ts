@@ -119,9 +119,9 @@ export interface BattleRequisitionOptionSnapshot {
   readonly cost: number;
   readonly requiresTransportFlight: boolean;
   readonly airliftEligible: boolean;
+  readonly arrivalDelayTurns: number;
 }
 
-/** Read-only requisition budget and queue projection. */
 export interface BattleRequisitionSnapshot {
   readonly points: number;
   readonly earned: number;

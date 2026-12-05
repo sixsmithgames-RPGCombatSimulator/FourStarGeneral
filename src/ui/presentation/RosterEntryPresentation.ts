@@ -98,13 +98,13 @@ function composeRosterEntryMarkup(entry: Readonly<RosterSnapshotEntry>): string 
       : entry.status === "support" ? "army-roster-status--support" : "army-roster-status--exhausted";
   const detailMarkup = composeDetailsMarkup(entry);
   const selectableClass = entry.status === "reserves" ? " reserves-selectable" : "";
+  const combatMarker = entry.status === "deployed" && !entry.logisticsRole ? " data-combat-formation" : "";
   const deployButtonMarkup = entry.status === "reserves"
     ? `<button type="button" class="roster-deploy-btn" data-roster-deploy="${escapeHtml(entry.unitKey)}" aria-label="Deploy ${escapeHtml(entry.label)} from reserves to base camp" title="Reserve call-ups arrive at base camp automatically">Deploy</button>`
     : "";
-
   return `
       <li class="army-roster-item">
-        <div class="army-roster-entry reserve-item${selectableClass}" data-unit-key="${escapeHtml(entry.unitKey)}">
+        <div class="army-roster-entry reserve-item${selectableClass}" data-unit-key="${escapeHtml(entry.unitKey)}"${combatMarker}>
           <div class="reserve-visual">${spriteMarkup}</div>
           <div class="reserve-copy">
             <div class="army-roster-line">

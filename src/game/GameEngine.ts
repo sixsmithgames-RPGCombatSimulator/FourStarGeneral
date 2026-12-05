@@ -539,6 +539,7 @@ export interface BattleRequisitionOptionSnapshot {
   readonly cost: number;
   readonly requiresTransportFlight: boolean;
   readonly airliftEligible: boolean;
+  readonly arrivalDelayTurns: number;
 }
 
 export interface BattleRequisitionSnapshot {
@@ -7227,14 +7228,7 @@ private automateSupplyConvoys(
       return { ok: false, reason: "No transport flight is available for a next-turn airlift." };
     }
 
-    const radioDispatchedSupport = allowed.kind === "support";
-    const arrivalTurn = this._turnNumber + (
-      radioDispatchedSupport
-        ? 1
-        : useAirlift
-          ? 1
-          : this.resolveMainSupplyDistanceTurns()
-    );
+    const arrivalTurn = this._turnNumber + (useAirlift ? 1 : allowed.arrivalDelayTurns);
     const id = this.nextBattleRequisitionId();
     const requisition: BattleRequisitionPending = {
       id,
@@ -7330,17 +7324,18 @@ private automateSupplyConvoys(
         if (!formation) {
           return null;
         }
+        const kind = formation.requisition.depotPayload
+          ? "supplies"
+          : formation.requisition.category === "support" && !formation.tacticalUnitType ? "support" : "unit";
+        const requiresTransportFlight = formation.requisition.requiresTransportFlight === true;
         return {
           unitKey: key,
           label: formation.label,
-          kind: formation.requisition.depotPayload
-            ? "supplies"
-            : formation.requisition.category === "support" && !formation.tacticalUnitType
-              ? "support"
-              : "unit",
+          kind,
           cost: this.resolveBattleRequisitionCost(key),
-          requiresTransportFlight: formation.requisition.requiresTransportFlight === true,
-          airliftEligible: formation.requisition.depotPayload !== undefined || formation.requisition.requiresTransportFlight === true
+          requiresTransportFlight,
+          airliftEligible: formation.requisition.depotPayload !== undefined || requiresTransportFlight,
+          arrivalDelayTurns: kind === "support" || requiresTransportFlight ? 1 : this.resolveMainSupplyDistanceTurns()
         } satisfies BattleRequisitionOptionSnapshot;
       })
       .filter((entry): entry is BattleRequisitionOptionSnapshot => entry !== null);
@@ -10304,7 +10299,7 @@ private automateSupplyConvoys(
   private resolveMovementContext(origin: Axial, unitId?: string): {
     unit: ScenarioUnit;
     definition: UnitTypeDefinition;
-    flags: { movementPointsUsed: number; attacksUsed: number; retaliationsUsed: number; isRushing: boolean };
+    flags: UnitActionFlags;
     moveType: string;
     max: number;
     remaining: number;
@@ -10884,14 +10879,14 @@ private automateSupplyConvoys(
     this.syncPlayerFuel(to, moved.fuel, moved.unitId);
     this.syncPlayerEntrench(to, moved.entrench, moved.unitId);
     this.syncPlayerAmmo(to, moved.ammo, moved.unitId);
-
-    // Update action flags
+    // Moving changes location and movement spent. The smoke order remains spent for the turn.
     this.deleteUnitActionFlags("Player", unit);
     this.setUnitActionFlags("Player", moved, {
       movementPointsUsed: newTotalMovement,
       attacksUsed: flags.attacksUsed,
       retaliationsUsed: flags.retaliationsUsed,
-      isRushing: flags.isRushing
+      isRushing: flags.isRushing,
+      ...(flags.smokeUsed === true ? { smokeUsed: true } : {})
     });
 
     this.playerIdleUnitKeys.delete(fromKey);

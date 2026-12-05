@@ -6,7 +6,7 @@ import type {
   SidebarController
 } from "../../contracts/IPopupManager";
 import { getPopupContent } from "../../data/popupContent";
-import { SIDEBAR_MINI_TUTORIAL_EVENT } from "../../data/sidebarMiniTutorials";
+import { LOGISTICS_PRIORITY_COMMITTED_EVENT, SIDEBAR_MINI_TUTORIAL_EVENT } from "../../data/sidebarMiniTutorials";
 import { ensureBattleState, type BattleUpdateReason } from "../../state/BattleState";
 import type {
   BattleRequisitionOptionSnapshot,
@@ -328,16 +328,16 @@ export class PopupManager implements IPopupManager {
       if (!button) {
         return;
       }
-
       const unitId = button.dataset.logisticsPriorityUnitId ?? "";
       const priority = (button.dataset.logisticsPriority ?? "normal") as SupplyPriority;
       if (!unitId) {
         return;
       }
-
       try {
         const engine = this.battleState.getSidebarEngine();
         if (engine.setSupplyPriority(unitId, priority)) {
+          // Notify while the accepted control is still attached. Rendering replaces the priority buttons.
+          button.dispatchEvent(new Event(LOGISTICS_PRIORITY_COMMITTED_EVENT, { bubbles: true }));
           this.renderLogisticsPanel();
         }
       } catch (error) {
@@ -2230,16 +2230,16 @@ export class PopupManager implements IPopupManager {
     const formation = getFormation(option.unitKey);
     const affordable = snapshot.points >= option.cost;
     const canAirlift = option.airliftEligible && snapshot.availableTransportFlights > 0;
-    const disabledReason = affordable ? "" : `Need ${option.cost} RP`;
+    const disabledReason = !affordable ? `Need ${option.cost} RP`
+      : option.requiresTransportFlight && !canAirlift ? "No transport lift available" : "";
     const categoryLabel = option.kind === "supplies" ? "Supply" : option.kind === "support" ? "Support" : "Unit";
     const description = formation?.gameplayDescription ?? "Battlefield requisition.";
     const payload = formation?.requisition.depotPayload
       ? Object.entries(formation.requisition.depotPayload)
         .map(([resource, amount]) => `${amount} ${resource}`)
         .join(" / ")
-      : formation?.tacticalUnitType ?? "Off-map";
-    const primaryLabel = option.requiresTransportFlight ? "Airlift" : "Request";
-    const primaryUsesAirlift = option.requiresTransportFlight;
+      : "";
+    const arrival = option.arrivalDelayTurns === 1 ? "Arrives next turn" : `Arrives in ${option.arrivalDelayTurns} turns`;
 
     return `
       <article class="battle-requisition-card" data-requisition-kind="${option.kind}">
@@ -2247,16 +2247,16 @@ export class PopupManager implements IPopupManager {
           <span class="battle-requisition-card__eyebrow">${this.escapeHtml(categoryLabel)} · ${option.cost} RP</span>
           <strong>${this.escapeHtml(option.label)}</strong>
           <p>${this.escapeHtml(description)}</p>
-          <span class="battle-requisition-card__payload">${this.escapeHtml(payload)}</span>
+          <span class="battle-requisition-card__payload">${this.escapeHtml(payload ? `${payload} · ${arrival}` : arrival)}</span>
         </div>
         <div class="battle-requisition-card__actions">
           <button
             type="button"
             data-battle-requisition="${this.escapeHtml(option.unitKey)}"
-            data-battle-requisition-airlift="${primaryUsesAirlift ? "true" : "false"}"
-            ${!affordable ? "disabled" : ""}
+            data-battle-requisition-airlift="${option.requiresTransportFlight}"
+            ${disabledReason ? "disabled" : ""}
             title="${this.escapeHtml(disabledReason || `Request ${option.label}`)}"
-          >${primaryLabel}</button>
+          >${option.requiresTransportFlight ? "Airlift" : "Request"}</button>
           ${option.airliftEligible && !option.requiresTransportFlight ? `
             <button
               type="button"
@@ -2264,7 +2264,7 @@ export class PopupManager implements IPopupManager {
               data-battle-requisition-airlift="true"
               ${!affordable || !canAirlift ? "disabled" : ""}
               title="${this.escapeHtml(!affordable ? disabledReason : canAirlift ? `Airlift ${option.label} next turn` : "No transport lift available")}"
-            >Airlift</button>
+            >Airlift next turn</button>
           ` : ""}
         </div>
       </article>

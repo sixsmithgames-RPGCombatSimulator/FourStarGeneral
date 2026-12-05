@@ -1,6 +1,7 @@
 import type { PopupKey } from "../contracts/IPopupManager";
 
 export const SIDEBAR_MINI_TUTORIAL_EVENT = "tutorial:sidebarMiniTutorial";
+export const LOGISTICS_PRIORITY_COMMITTED_EVENT = "battle:logisticsPriorityCommitted";
 
 export type SidebarMiniTutorialKey =
   | "baseOperations"
@@ -48,13 +49,13 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
       },
       {
         title: "Open A Report",
-        content: "The marked desks and map positions hold detailed reports. Select one whenever you need more than the command rail can show.",
-        highlightSelector: "#warRoomOverlay .war-room-hotspot",
+        content: "Select the marked Requisitions folder to review equipment requests.",
+        highlightSelector: "#warRoomOverlay [data-hotspot-id='requisitions']",
         highlightFirstMatch: true,
         position: "right",
         arrowDirection: "left",
         waitForActionSelector: "#warRoomOverlay .war-room-hotspot",
-        actionHint: "Select a marked report in the room."
+        actionHint: "Select the marked Requisitions folder."
       },
       {
         title: "Read The Report",
@@ -81,7 +82,7 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
       {
         title: "Command Bonuses",
         content: "These figures show the active accuracy, damage, mobility and supply bonuses. Read each bonus before planning your orders.",
-        highlightSelector: ".battle-popup[data-popup-key=\"generalProfile\"] .general-profile__benefit",
+        highlightSelector: ".battle-popup[data-popup-key=\"generalProfile\"] #generalProfileStats",
         highlightFirstMatch: true,
         position: "left",
         arrowDirection: "right",
@@ -111,8 +112,8 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
       },
       {
         title: "Your Observers",
-        content: "Each row begins with the formation making the report. Its position and viewing range determine what appears beside it.",
-        highlightSelector: ".battle-popup[data-popup-key=\"recon\"] .recon-observer-card",
+        content: "Each row names the observing formation and gives its position and viewing range. If no observers report, bring a reconnaissance formation forward.",
+        highlightSelector: ".battle-popup[data-popup-key=\"recon\"] :is(.recon-observer-card, .recon-report-empty)",
         highlightFirstMatch: true,
         position: "left",
         arrowDirection: "right",
@@ -120,8 +121,8 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
       },
       {
         title: "Read The Contact",
-        content: "Check each contact's position, activity, observation source and estimated strength before acting. Move observers forward to gain sight of missing contacts.",
-        highlightSelector: ".battle-popup[data-popup-key=\"recon\"] .recon-contact-item",
+        content: "Read the contact's position, activity, observation source and estimated strength. If the log is quiet, move an observer to gain sight of new ground.",
+        highlightSelector: ".battle-popup[data-popup-key=\"recon\"] .recon-contact-item, .battle-popup[data-popup-key=\"recon\"]:not(:has(.recon-contact-item)) :is(.recon-target-card--quiet, .recon-report-empty)",
         highlightFirstMatch: true,
         position: "left",
         arrowDirection: "right",
@@ -153,10 +154,11 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
       {
         title: "Prepare The Sortie",
         content: "When a squadron is ready, choose it, mark its target, and add an escort when needed. Review the order before sending it.",
-        highlightSelector: ".battle-popup[data-popup-key=\"airSupport\"] [data-air-sortie-board]",
+        highlightSelector: ".battle-popup[data-popup-key=\"airSupport\"] [data-air-sortie-board] > :is(.air-sortie-row, .air-target-card--empty)",
+        highlightFirstMatch: true,
         position: "left",
         arrowDirection: "right",
-        actionLabel: "Show Mission Roster"
+        actionLabel: "Show Operations Log"
       },
       {
         title: "Track Every Sortie",
@@ -182,8 +184,9 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
       },
       {
         title: "Where The Supply Is",
-        content: "These cards separate stock carried by formations, cargo moving with convoys, and reserves still held at base camp.",
-        highlightSelector: ".battle-popup[data-popup-key=\"logistics\"] [data-logistics-supply-categories]",
+        content: "Compare ammo on formations, on convoys, and at base camp. The fuel card uses the same breakdown.",
+        highlightSelector: "[data-logistics-supply-categories] [data-logistics-resource='ammo'], [data-logistics-supply-categories]:not(:has([data-logistics-resource='ammo']))",
+        highlightFirstMatch: true,
         position: "left",
         arrowDirection: "right",
         actionLabel: "Show Priorities"
@@ -217,14 +220,15 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
         title: "Order Of Battle",
         content: "The summary counts formations at the front, in reserve, and serving in support. Use it for a quick strength check.",
         highlightSelector: ".battle-popup[data-popup-key=\"armyRoster\"] .army-roster-summary",
+        highlightFirstMatch: true,
         position: "left",
         arrowDirection: "right",
         actionLabel: "Show Frontline"
       },
       {
         title: "Frontline Readiness",
-        content: "Frontline entries show strength, experience, ammunition and fuel. Read personnel, equipment and suppression details when shown before assigning an attack.",
-        highlightSelector: ".battle-popup[data-popup-key=\"armyRoster\"] [data-roster-list=\"frontline\"] .army-roster-entry",
+        content: "Frontline entries show strength, experience, ammunition and fuel. Read personnel, equipment and suppression details when shown before assigning orders.",
+        highlightSelector: "[data-roster-list='frontline'] [data-combat-formation], [data-roster-list='frontline']:not(:has([data-combat-formation])) :is(.army-roster-entry, .army-roster-empty)",
         highlightFirstMatch: true,
         position: "left",
         arrowDirection: "right",
@@ -240,7 +244,7 @@ export const SIDEBAR_MINI_TUTORIALS: readonly SidebarMiniTutorialDefinition[] = 
       },
       {
         title: "Request Reinforcements",
-        content: "Open Battle Requisitions. Check each formation's cost and arrival delay before placing the order.",
+        content: "Open Battle Requisitions. Compare the cost and arrival time on each card. Track placed orders under Pending arrivals.",
         highlightSelector: ".battle-popup[data-popup-key=\"armyRoster\"] [data-open-battle-requisitions]",
         position: "left",
         arrowDirection: "right",

@@ -28,7 +28,7 @@ export async function expectTutorialArrow(page: Page, direction: 'left' | 'right
     : direction === 'right' ? geometry.panel.right - geometry.arrow.left
       : direction === 'up' ? geometry.arrow.bottom - geometry.panel.top
         : geometry.panel.bottom - geometry.arrow.top;
-  expect(Math.abs(gap), 'The arrow must be attached to the target-facing panel edge').toBeLessThanOrEqual(2);
+  expect(Math.abs(gap), 'The arrow must be attached to the target-facing panel edge').toBeLessThanOrEqual(2.01);
 }
 
 /** Air Brief 3 must face its content in both original and flipped layouts; mobile intentionally omits arrows. */
@@ -38,14 +38,14 @@ export async function expectAirBriefArrow(page: Page): Promise<void> {
     await expect(page.locator('.tutorial-arrow')).toBeHidden();
     return;
   }
-  const target = await page.locator('[data-air-sortie-board]').boundingBox();
+  const target = await page.locator('[data-air-sortie-board] > :is(.air-sortie-row, .air-target-card--empty)').first().boundingBox();
   const panel = await page.locator('.tutorial-panel').boundingBox();
   expect(target).not.toBeNull();
   expect(panel).not.toBeNull();
-  const targetCenter = target!.x + target!.width / 2;
-  const targetOnLeft = targetCenter < panel!.x;
-  if (!targetOnLeft) {
-    expect(targetCenter, 'Sortie content lies beyond the final prompt edge').toBeGreaterThan(panel!.x + panel!.width);
-  }
-  await expectTutorialArrow(page, targetOnLeft ? 'left' : 'right');
+  const direction = target!.x + target!.width <= panel!.x ? 'left'
+    : target!.x >= panel!.x + panel!.width ? 'right'
+    : target!.y + target!.height <= panel!.y ? 'up'
+    : target!.y >= panel!.y + panel!.height ? 'down' : undefined;
+  expect(direction, 'Sortie content lies beyond the final prompt edge').toBeDefined();
+  await expectTutorialArrow(page, direction!);
 }

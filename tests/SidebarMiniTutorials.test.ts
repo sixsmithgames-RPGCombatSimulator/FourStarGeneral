@@ -104,12 +104,13 @@ registerTest("MAIN_TUTORIAL_DOES_NOT_FORCE_SIDEBAR_PANEL_BRIEFS", async ({ Then 
     expect(getTutorialStep("movement_intro")?.waitForAction === true, "Movement tutorial should require a successful map move.");
     expect((getTutorialStep("movement_intro")?.content.includes("moves quickly") ?? false), "Movement tutorial should explain recon's speed.");
     expect((getTutorialStep("movement_intro")?.content.includes("lightly armed") ?? false), "Movement tutorial should explain recon's weakness.");
-    expect((getTutorialStep("movement_intro")?.content.includes("Drag or scroll the map") ?? false), "Movement tutorial should teach map navigation.");
+    const movementCopy = getTutorialStep("movement_intro")?.content ?? "";
+    expect(/right-drag or swipe to pan and scroll or pinch to zoom/.test(movementCopy), "Movement tutorial should distinguish mouse and touch pan from zoom.");
     const fortificationStep = getTutorialStep("engineer_orders");
     expect(fortificationStep?.waitForAction === true, "Fortifications should require a successful engineer order.");
     expect(fortificationStep?.title === "Build Fortifications", "The engineer lesson should use direct fortification language.");
     expect(
-      fortificationStep?.content === "Click Fortify. Then choose the marked edge facing the nearest enemy.",
+      fortificationStep?.content.startsWith("Click Fortify. Then choose the marked edge facing the nearest enemy.") === true,
       "The engineer lesson should direct the player toward the enemy-facing edge."
     );
     expect(
@@ -124,8 +125,8 @@ registerTest("MAIN_TUTORIAL_DOES_NOT_FORCE_SIDEBAR_PANEL_BRIEFS", async ({ Then 
     );
     expect(getTutorialStep("artillery_intro")?.waitForAction === true, "Artillery should require a queued support request.");
     expect(
-      getTutorialStep("artillery_intro")?.content === "The order card shows when shells arrive. Click the highlighted artillery order, then choose a highlighted enemy hex.",
-      "Artillery instructions should defer the asset label and impact timing to the live order card."
+      getTutorialStep("artillery_intro")?.content === "Click Call Corps Artillery Group and choose a marked enemy hex. The order card shows when shells arrive. A crosshair marks the target.",
+      "Artillery instructions should name the real control, defer impact timing to the order card, and describe the queued target marker."
     );
     expect(getTutorialStep("select_smoke_unit")?.waitForAction === true, "Smoke training should require a smoke-capable formation.");
     expect(getTutorialStep("smoke_demo")?.waitForAction === true, "Smoke training should require a completed smoke screen.");

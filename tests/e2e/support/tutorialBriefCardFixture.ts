@@ -1,13 +1,14 @@
 import { PopupManager } from '../../../src/ui/components/PopupManager';
 import { TutorialOverlay } from '../../../src/ui/components/TutorialOverlay';
 import { SIDEBAR_MINI_TUTORIAL_EVENT } from '../../../src/data/sidebarMiniTutorials';
-import type { LogisticsSnapshot } from '../../../src/contracts/BattleSidebarEngine';
+import type { BattleSidebarEngine, LogisticsSnapshot, PlayerReconReport } from '../../../src/contracts/BattleSidebarEngine';
+import type { SupplySnapshot } from '../../../src/game/logistics/BattleSupplySnapshot';
 
 let manager: PopupManager | null = null;
 let overlay: TutorialOverlay | null = null;
 
 /** Test-owned data boundary; the production popup, authored steps and scroll owner are unchanged. */
-export function mountConvoys(convoyCount: number): void {
+export function mountConvoys(convoyCount: number, withStocks = false): void {
   const snapshot: LogisticsSnapshot = {
     turn: 1, deployedUnits: 3, connectedUnits: 3, isolatedUnits: 0, convoyUnits: convoyCount,
     loadedConvoys: convoyCount, convoyCargo: { ammo: 10, fuel: 20 }, depotStock: { ammo: 100, fuel: 100, parts: 0 },
@@ -22,9 +23,16 @@ export function mountConvoys(convoyCount: number): void {
     }))
   };
   manager = new PopupManager();
-  const data = manager as unknown as { pullLogisticsSnapshot(): LogisticsSnapshot; pullSupplySnapshot(): null };
+  const data = manager as unknown as { pullLogisticsSnapshot(): LogisticsSnapshot; pullSupplySnapshot(): SupplySnapshot | null };
   data.pullLogisticsSnapshot = () => snapshot;
-  data.pullSupplySnapshot = () => null;
+  data.pullSupplySnapshot = () => withStocks ? {
+    faction: 'Player', turn: 1, phase: 'playerTurn', updatedAt: '2026-12-04T12:00:00Z',
+    alerts: [], ledger: [], stockpile: { ammo: 100, fuel: 100, rations: 0, parts: 0 },
+    categories: (['ammo', 'fuel'] as const).map(resource => ({
+      resource, label: resource, status: 'stable', total: 80, frontlineTotal: 80, reserveTotal: 0,
+      stockpileTotal: 100, averagePerUnit: 40, consumptionPerTurn: 4, estimatedDepletionTurns: 45, trend: []
+    }))
+  } : null;
   manager.openPopup('logistics');
   overlay = new TutorialOverlay();
   overlay.initialize();
@@ -47,6 +55,31 @@ export function mountRoster(): void {
   overlay = new TutorialOverlay();
   overlay.initialize();
   document.dispatchEvent(new CustomEvent(SIDEBAR_MINI_TUTORIAL_EVENT, { detail: { key: 'armyRoster' } }));
+}
+
+/** Supplies observation reports at the same boundary used by the real Recon board. */
+export function mountRecon(contacts: 'none' | 'quiet' | 'visible'): void {
+  const quietObserver: PlayerReconReport = {
+    observerUnitId: 'patrol-1', observerType: 'Recon_Bike', observerHex: { q: 5, r: 5 },
+    observerStrength: 100, spottingRange: 4, source: 'Forward observer', contacts: []
+  };
+  const reports = contacts === 'none' ? [] : [quietObserver];
+  if (contacts === 'visible') reports.push({
+    ...quietObserver, observerUnitId: 'patrol-2', contacts: [{
+      unitId: 'enemy-1', unitType: 'Infantry_42', hex: { q: 7, r: 5 }, state: 'visible',
+      strengthEstimate: 90, movedThisTurn: false, attackedThisTurn: false
+    }]
+  });
+  manager = new PopupManager();
+  const data = manager as unknown as { battleState: {
+    hasEngine(): boolean;
+    getSidebarEngine(): Pick<BattleSidebarEngine, 'getPlayerReconReports'>;
+  } };
+  data.battleState = { hasEngine: () => true, getSidebarEngine: () => ({ getPlayerReconReports: () => reports }) };
+  manager.openPopup('recon');
+  overlay = new TutorialOverlay();
+  overlay.initialize();
+  document.dispatchEvent(new CustomEvent(SIDEBAR_MINI_TUTORIAL_EVENT, { detail: { key: 'recon' } }));
 }
 
 export function dispose(): void {

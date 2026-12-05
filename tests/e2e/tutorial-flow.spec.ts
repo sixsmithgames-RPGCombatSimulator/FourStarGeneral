@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
 import { expectGuidedPolygonVisible, waitForTutorialPanelEntrance } from "./support/tutorialEvidence";
 import { expectAirReadinessVisible } from "./support/airReadinessGeometry";
 import { expectAirBriefArrow } from "./support/tutorialArrowGeometry";
 import { expectTutorialCardVisible } from "./support/tutorialCardGeometry";
+import { expectSmokeEdgesReachable } from "./support/smokeEdgeGeometry";
 
 const tutorialPanel = (page: Page): Locator => page.locator(".tutorial-panel");
 
@@ -52,19 +54,19 @@ async function waitForAnyTutorialPhase(page: Page, phases: string[], timeout = 1
   return matchedPhase ?? "";
 }
 
-async function continueTutorial(page: Page): Promise<void> {
+async function continueTutorial(page: Page, input: BattlefieldInput = "mouse"): Promise<void> {
   const button = page.locator("#tutorialOverlayContainer:not(.hidden) .tutorial-action-btn");
   await expect(button).toBeVisible();
   await expect(button).toBeEnabled();
-  await button.click();
+  await activateOrderControl(button, input);
 }
 
-async function addAllocation(page: Page, key: string, quantity: number): Promise<void> {
+async function addAllocation(page: Page, key: string, quantity: number, input: BattlefieldInput): Promise<void> {
   const item = page.locator(`li.allocation-item[data-key="${key}"]`);
   const increment = item.locator('[data-action="increment"]');
   await expect(item).toBeVisible();
   for (let index = 0; index < quantity; index += 1) {
-    await increment.click();
+    await activateOrderControl(increment, input);
     await page.waitForTimeout(120);
   }
 }
@@ -76,32 +78,64 @@ async function readRemainingRequisitionPoints(page: Page): Promise<number> {
   return Number.parseInt(match?.[0].replace(/,/g, "") ?? "0", 10);
 }
 
-async function clickGuidedHex(page: Page): Promise<string> {
+type BattlefieldInput = "mouse" | "touch" | "keyboard";
+
+/** Uses the real map cursor and activation keys to issue the same order as pointer input. */
+async function activateBattleHex(page: Page, hex: Locator, input: BattlefieldInput): Promise<void> {
+  if (input === "touch") {
+    await hex.tap();
+  } else if (input === "keyboard") {
+    const key = await hex.getAttribute("data-hex");
+    const map = page.getByRole("application", { name: "Battlefield" });
+    await expect(map).toBeVisible();
+    await map.focus();
+    const cursor = map.locator('[data-keyboard-cursor="true"]');
+    for (let index = 0; index < 85; index++) {
+      if (await cursor.count() && await cursor.getAttribute("data-hex") === key) break;
+      await page.keyboard.press("PageDown");
+    }
+    await expect(cursor).toHaveAttribute("data-hex", key ?? "");
+    await page.keyboard.press("Enter");
+  } else {
+    await hex.click();
+  }
+}
+
+/** Activates the game's native button or its focusable edge control. */
+async function activateOrderControl(control: Locator, input: BattlefieldInput): Promise<void> {
+  await expect(control).toBeEnabled();
+  if (input === "keyboard") await control.press("Enter");
+  else if (input === "touch") await control.tap();
+  else await control.click();
+}
+
+async function clickGuidedHex(page: Page, input: BattlefieldInput): Promise<string> {
   const guidedHex = page.locator('#battleMapCanvas [data-tutorial-guided-hex="true"]');
   await expect(guidedHex).toHaveCount(1);
   const hexKey = await guidedHex.getAttribute("data-hex");
   expect(hexKey, "Guided tutorial hex must expose its map coordinate.").toBeTruthy();
   await page.waitForTimeout(550);
-  await guidedHex.click();
+  await activateBattleHex(page, guidedHex, input);
   return hexKey ?? "";
 }
 
-async function clickFirstAvailableEdge(page: Page): Promise<void> {
+async function clickFirstAvailableEdge(page: Page, input: BattlefieldInput): Promise<void> {
   const dialog = page.locator("#battleFortificationFacing:not(.hidden)");
   await expect(dialog).toBeVisible();
   const edges = dialog.locator('[data-fortification-edge]:not([aria-disabled="true"])');
   const edgeCount = await edges.count();
   expect(edgeCount, "The order must provide at least one legal hex edge.").toBeGreaterThan(0);
-  await edges.nth(0).click();
+  await activateOrderControl(edges.nth(0), input);
   await expect(dialog).toBeHidden();
 }
 
-async function clickRecommendedFortificationEdge(page: Page): Promise<void> {
+async function clickRecommendedFortificationEdge(page: Page, input: BattlefieldInput): Promise<void> {
   const dialog = page.locator("#battleFortificationFacing");
   await expect(dialog).toBeVisible();
   const recommendedEdge = dialog.locator('[data-fortification-recommended="true"]');
   await expect(recommendedEdge).toHaveCount(1);
-  await recommendedEdge.click();
+  if (input === "keyboard") await expect(recommendedEdge).toBeFocused();
+  await activateOrderControl(recommendedEdge, input);
   await expect(dialog).toBeHidden();
 }
 
@@ -264,7 +298,7 @@ async function expectBattleTopRailContent(page: Page, outputPath: string): Promi
   await page.locator("#battleAnimationToggle").click();
   await expect(page.locator("#battleAnimationToggle [data-settings-value]")).toHaveText("Full Paths");
   await page.screenshot({ path: outputPath });
-  await page.keyboard.press("Escape");
+  await settingsToggle.click();
   await expect(page.locator("#battleSettingsMenu")).toBeHidden();
 
   const objectiveLabel = page.locator("#battleObjectiveIndex");
@@ -304,11 +338,15 @@ async function walkSidebarMiniTutorials(page: Page, outputPath: (name: string) =
   await page.locator('[data-popup="baseOperations"]').click();
   await expectMiniBriefStep(page, "OPS Brief 1 of 3", "The Command Post", "#warRoomOverlay [data-war-room-command-strip]");
   await advanceMiniBrief(page);
-  await expectMiniBriefStep(page, "OPS Brief 2 of 3", "Open A Report", "#warRoomOverlay .war-room-hotspot");
+  const opsTarget = "#warRoomOverlay [data-hotspot-id='requisitions']";
+  await expectMiniBriefStep(page, "OPS Brief 2 of 3", "Open A Report", opsTarget);
   await expect(page.locator(".tutorial-action-btn")).toBeHidden();
-  await expect(page.locator(".tutorial-action-hint")).toHaveText("Select a marked report in the room.");
-  await page.locator("#warRoomOverlay .war-room-hotspot").first().click();
+  await expect(page.locator(".tutorial-action-hint")).toHaveText("Select the marked Requisitions folder.");
+  await expectTutorialCardVisible(page, page.locator(opsTarget));
+  await captureTutorialScreenshot(page, outputPath("sidebar-ops-hotspot.png"));
+  await page.locator(opsTarget).click();
   await expectMiniBriefStep(page, "OPS Brief 3 of 3", "Read The Report", "#warRoomDetail");
+  await expectTutorialCardVisible(page, page.locator("#warRoomDetail"));
   await captureTutorialScreenshot(page, outputPath("sidebar-ops-brief.png"));
   await advanceMiniBrief(page);
   await page.locator("#warRoomClose").click();
@@ -317,11 +355,11 @@ async function walkSidebarMiniTutorials(page: Page, outputPath: (name: string) =
   await expectMiniBriefStep(page, "General Brief 1 of 3", "Your Command Record", ".general-profile__identity");
   await captureTutorialScreenshot(page, outputPath("sidebar-general-brief.png"));
   await advanceMiniBrief(page);
-  await expectMiniBriefStep(page, "General Brief 2 of 3", "Command Bonuses", ".general-profile__benefit");
+  await expectMiniBriefStep(page, "General Brief 2 of 3", "Command Bonuses", "#generalProfileStats");
   await expect(page.locator('.general-profile__benefit dt')).toHaveText(['Accuracy Bonus', 'Damage Bonus', 'Mobility Bonus', 'Supply Bonus']);
   await expect(tutorialPanel(page)).toContainText('accuracy, damage, mobility and supply');
   await expect(tutorialPanel(page)).not.toContainText('reconnaissance');
-  await expectTutorialCardVisible(page, page.locator('.general-profile__benefit').first());
+  await expectTutorialCardVisible(page, page.locator('#generalProfileStats'));
   await captureTutorialScreenshot(page, outputPath('sidebar-general-bonuses.png'));
   await advanceMiniBrief(page);
   await expectMiniBriefStep(page, "General Brief 3 of 3", "Traits And Directives", "#generalProfileDirectives");
@@ -359,6 +397,7 @@ async function walkSidebarMiniTutorials(page: Page, outputPath: (name: string) =
   await expect(page.locator(".tutorial-action-hint")).toHaveText("Select a mission type on the sortie board.");
   await page.locator("[data-air-mission-tab]").first().click();
   await expectMiniBriefStep(page, "Air Brief 3 of 4", "Prepare The Sortie", "[data-air-sortie-board]");
+  await expect(page.locator(".tutorial-action-btn")).toHaveText("Show Operations Log");
   await expectAirBriefArrow(page);
   await captureTutorialScreenshot(page, outputPath("sidebar-air-brief.png"));
   await advanceMiniBrief(page);
@@ -369,7 +408,11 @@ async function walkSidebarMiniTutorials(page: Page, outputPath: (name: string) =
   await page.locator('[data-popup="logistics"]').click();
   await expectMiniBriefStep(page, "Logistics Brief 1 of 4", "Supply Situation", "[data-logistics-overview]");
   await advanceMiniBrief(page);
-  await expectMiniBriefStep(page, "Logistics Brief 2 of 4", "Where The Supply Is", "[data-logistics-supply-categories]");
+  const ammoCard = '[data-logistics-resource="ammo"]';
+  await expectMiniBriefStep(page, "Logistics Brief 2 of 4", "Where The Supply Is", ammoCard);
+  await expect(page.locator('.battle-popup[data-popup-key="logistics"]')).toBeInViewport({ ratio: 0.99 });
+  await expectTutorialCardVisible(page, page.locator(ammoCard));
+  await captureTutorialScreenshot(page, outputPath("sidebar-logistics-stocks.png"));
   await advanceMiniBrief(page);
   await expectMiniBriefStep(
     page,
@@ -379,7 +422,12 @@ async function walkSidebarMiniTutorials(page: Page, outputPath: (name: string) =
   );
   await captureTutorialScreenshot(page, outputPath("sidebar-logistics-brief.png"));
   await expect(page.locator(".tutorial-action-btn")).toBeHidden();
-  await page.locator('.logistics-priority-card [data-logistics-priority="critical"]').first().click();
+  const priority = page.locator('.logistics-priority-card [data-logistics-priority="critical"]').first();
+  const priorityUnit = await priority.getAttribute("data-logistics-priority-unit-id");
+  expect(priorityUnit).toBeTruthy();
+  await priority.click();
+  await expect(page.locator(`[data-logistics-priority="critical"][data-logistics-priority-unit-id="${priorityUnit}"]`))
+    .toHaveAttribute("aria-pressed", "true");
   const convoyTarget = '[data-logistics-convoys] > :is(.logistics-convoy-item, .logistics-panel__empty)';
   await expectMiniBriefStep(page, "Logistics Brief 4 of 4", "Follow The Convoys", convoyTarget);
   await expect(page.locator('[data-logistics-care-teams] .tutorial-highlight')).toHaveCount(0);
@@ -392,12 +440,14 @@ async function walkSidebarMiniTutorials(page: Page, outputPath: (name: string) =
 
   await page.locator('[data-popup="armyRoster"]').click();
   await expectMiniBriefStep(page, "Roster Brief 1 of 4", "Order Of Battle", ".army-roster-summary");
+  await expectTutorialCardVisible(page, page.locator(".army-roster-summary"));
   await advanceMiniBrief(page);
-  await expectMiniBriefStep(page, "Roster Brief 2 of 4", "Frontline Readiness", "[data-roster-list=\"frontline\"] .army-roster-entry");
-  await expect(page.locator('[data-roster-list="frontline"] .army-roster-entry').first().locator('abbr')).toHaveText(['STR', 'EXP', 'AMMO', 'FUEL']);
+  const combatEntry = '[data-roster-list="frontline"] [data-combat-formation]';
+  await expectMiniBriefStep(page, "Roster Brief 2 of 4", "Frontline Readiness", combatEntry);
+  await expect(page.locator(combatEntry).first().locator('abbr')).toHaveText(['STR', 'EXP', 'AMMO', 'FUEL']);
   await expect(tutorialPanel(page)).toContainText('strength, experience, ammunition and fuel');
   await expect(tutorialPanel(page)).not.toContainText('movement');
-  await expectTutorialCardVisible(page, page.locator('[data-roster-list="frontline"] .army-roster-entry').first());
+  await expectTutorialCardVisible(page, page.locator(combatEntry).first());
   await captureTutorialScreenshot(page, outputPath('sidebar-roster-readiness.png'));
   await advanceMiniBrief(page);
   await expectMiniBriefStep(page, "Roster Brief 3 of 4", "Reserves And Support", "[data-roster-section=\"reserves\"] > header");
@@ -407,74 +457,85 @@ async function walkSidebarMiniTutorials(page: Page, outputPath: (name: string) =
   await expect(page.locator(".tutorial-action-btn")).toBeHidden();
   await page.locator("[data-open-battle-requisitions]").click();
   await expect(page.locator("#tutorialOverlayContainer")).toHaveClass(/hidden/);
-  await expect(page.locator('.battle-popup[data-popup-key="battleRequisitions"]')).toBeVisible();
+  const requisitions = page.locator('.battle-popup[data-popup-key="battleRequisitions"]');
+  await expect(requisitions).toBeVisible();
+  const convoy = requisitions.locator('.battle-requisition-card').filter({ hasText: 'Supply Convoy' });
+  await expect(convoy).toContainText('Arrives in 3 turns');
+  await expect(convoy).not.toContainText('SUPPLY_TRUCK');
+  const corpsArtillery = requisitions.locator('.battle-requisition-card').filter({ hasText: 'Corps Artillery Group' });
+  await expect(corpsArtillery).toContainText('Arrives next turn');
   await closeStandardBattlePopup(page);
 }
 
-async function requisitionTrainingForce(page: Page): Promise<void> {
+async function requisitionTrainingForce(page: Page, input: BattlefieldInput): Promise<void> {
   await waitForTutorialPhase(page, "budget_overview");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await waitForTutorialPhase(page, "unit_categories");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
 
   await waitForTutorialPhase(page, "select_infantry");
-  await addAllocation(page, "infantry", 3);
+  await addAllocation(page, "infantry", 3, input);
   await waitForTutorialPhase(page, "select_tanks");
-  await addAllocation(page, "tank", 1);
-  await addAllocation(page, "heavyTankCompany", 1);
-  await addAllocation(page, "tankDestroyerCompany", 1);
+  await addAllocation(page, "tank", 1, input);
+  await addAllocation(page, "heavyTankCompany", 1, input);
+  await addAllocation(page, "tankDestroyerCompany", 1, input);
   await waitForTutorialPhase(page, "select_engineers");
-  await addAllocation(page, "engineer", 1);
+  await addAllocation(page, "engineer", 1, input);
   await waitForTutorialPhase(page, "select_flak");
-  await addAllocation(page, "flakBattery", 1);
+  await addAllocation(page, "flakBattery", 1, input);
   await waitForTutorialPhase(page, "select_recon");
   await expect(tutorialPanel(page)).toContainText("Add one Recon Bike Patrol");
-  await addAllocation(page, "reconBike", 1);
+  await addAllocation(page, "reconBike", 1, input);
   await waitForTutorialPhase(page, "select_howitzer");
   await expect(tutorialPanel(page)).toContainText("Add one Howitzer Battery");
   await expect(await readRemainingRequisitionPoints(page)).toBeGreaterThanOrEqual(180);
-  await addAllocation(page, "howitzer", 1);
+  await addAllocation(page, "howitzer", 1, input);
   await waitForTutorialPhase(page, "select_ammo");
-  await addAllocation(page, "ammo", 1);
+  await addAllocation(page, "ammo", 1, input);
   await waitForTutorialPhase(page, "select_fuel");
-  await addAllocation(page, "medic", 1);
-  await addAllocation(page, "maintenance", 1);
+  await addAllocation(page, "medic", 1, input);
+  await addAllocation(page, "maintenance", 1, input);
   await waitForTutorialPhase(page, "review_allocation");
 }
 
-async function enterBattle(page: Page, deploymentScreenshotPath?: string): Promise<void> {
-  await page.locator("#proceedToBattle").click();
+async function enterBattle(page: Page, outputPath: (name: string) => string, input: BattlefieldInput): Promise<void> {
+  await activateOrderControl(page.locator("#proceedToBattle"), input);
   await waitForTutorialPhase(page, "ui_overview");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await waitForTutorialPhase(page, "mission_briefing");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await waitForTutorialPhase(page, "deployment_panel_intro");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await waitForTutorialPhase(page, "deployment_intro");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await waitForTutorialPhase(page, "base_camp");
 
   const baseCampHex = page.locator('#battleMapCanvas [data-hex="5,5"]');
   await expect(baseCampHex).toHaveClass(/deployment-zone/);
   await expectReducedMotionTargetColor(baseCampHex, 'rgb(246, 207, 122)');
-  await baseCampHex.click();
+  await expect(page.locator("#assignBaseCamp")).toBeDisabled();
+  await expectSpotlightAround(page, page.locator('#battleMapCanvas .hex-cell.deployment-zone.tutorial-highlight'));
+  await captureTutorialScreenshot(page, outputPath("deployment-base-site.png"));
+  await activateBattleHex(page, baseCampHex, input);
   await expect(page.locator("#assignBaseCamp")).toBeEnabled();
-  await page.locator("#assignBaseCamp").click();
+  await expectSpotlightAround(page, page.locator("#assignBaseCamp"));
+  await captureTutorialScreenshot(page, outputPath("deployment-base-camp.png"));
+  await activateOrderControl(page.locator("#assignBaseCamp"), input);
 
   await waitForTutorialPhase(page, "place_units");
-  await page.locator("#autoDeployEvenly").click();
+  await activateOrderControl(page.locator("#autoDeployEvenly"), input);
   await waitForTutorialPhase(page, "begin_battle");
   await expect(page.locator("#deploymentZoneList")).toContainText("13/13");
   await expect(page.locator("#deploymentPanel #beginBattle")).toBeVisible();
   await expect(page.locator(".battle-map-title-row #beginBattle")).toHaveCount(0);
-  if (deploymentScreenshotPath) {
-    await captureTutorialScreenshot(page, deploymentScreenshotPath);
-  }
-  await page.locator("#beginBattle").click();
+  await captureTutorialScreenshot(page, outputPath("deployment-begin-mission.png"));
+  await activateOrderControl(page.locator("#beginBattle"), input);
+  expect(await tutorialPanel(page).getAttribute("class"), "Begin Mission should replace the old briefing as the deployment controls close.")
+    .toContain("tutorial-phase-initiative_order");
   await waitForTutorialPhase(page, "initiative_order", 15_000);
 }
 
-async function walkCompleteTutorial(page: Page, outputPath: (name: string) => string): Promise<void> {
+async function walkCompleteTutorial(page: Page, outputPath: (name: string) => string, input: BattlefieldInput): Promise<void> {
   // The product's reduced-motion contract freezes pulsing SVG target outlines,
   // keeping tutorial input deterministic for users and browser engines alike.
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -483,15 +544,16 @@ async function walkCompleteTutorial(page: Page, outputPath: (name: string) => st
   await expect(trainingExercise, "The Four Star General home screen must load before tutorial validation begins.").toBeVisible({
     timeout: 15_000
   });
-  await trainingExercise.click();
-  await requisitionTrainingForce(page);
-  await enterBattle(page, outputPath("deployment-begin-mission.png"));
+  await activateOrderControl(trainingExercise, input);
+  await requisitionTrainingForce(page, input);
+  await enterBattle(page, outputPath, input);
   await expectBattleTopRailToFit(page);
+  await captureTutorialScreenshot(page, outputPath("initiative-order.png"));
 
   await expect(tutorialPanel(page)).toContainText("only the highlighted friendly formations can receive orders");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await waitForTutorialPhase(page, "active_group_units");
-  await clickGuidedHex(page);
+  await clickGuidedHex(page, input);
 
   let reachedEngineerLesson = false;
   for (let reconLessonIndex = 0; reconLessonIndex < 4; reconLessonIndex += 1) {
@@ -507,51 +569,73 @@ async function walkCompleteTutorial(page: Page, outputPath: (name: string) => st
     await page.waitForTimeout(700);
     // The same existing settle wait now precedes the evidence; no additional camera delay.
     await captureTutorialScreenshot(page, outputPath(movementScreenshotName), true);
-    await clickGuidedHex(page);
+    await clickGuidedHex(page, input);
+    await waitForTutorialPhase(page, "enemy_activation", 15_000);
 
     const nextPhase = await waitForAnyTutorialPhase(page, ["active_group_units", "engineer_intro"], 20_000);
     if (nextPhase === "engineer_intro") {
       reachedEngineerLesson = true;
       break;
     }
-    await clickGuidedHex(page);
+    await clickGuidedHex(page, input);
   }
   expect(reachedEngineerLesson, "The tutorial must drain every recon activation before teaching engineer orders.").toBe(true);
 
-  await clickGuidedHex(page);
+  await clickGuidedHex(page, input);
   await waitForTutorialPhase(page, "intel_overlay_expand");
-  await page.locator("#battleIntelOverlayToggle").click();
+  await expect(page.locator("#battleIntelOverlayToggle")).toHaveAttribute("data-tutorial-target", "true");
+  await expectTutorialCardVisible(page, page.locator("#battleIntelOverlayToggle"));
+  await captureTutorialScreenshot(page, outputPath("engineer-compact-card.png"));
+  if (input === "keyboard") {
+    const map = page.getByRole("application", { name: "Battlefield" });
+    const actingHex = map.locator(".hex-cell.is-selected");
+    const selectedKey = await actingHex.getAttribute("data-hex");
+    await map.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(actingHex).toHaveAttribute("data-hex", selectedKey!);
+    await expect(map.locator("[data-keyboard-cursor]")).not.toHaveAttribute("data-hex", selectedKey!);
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#battleIntelOverlayToggle")).toBeFocused();
+  }
+  await activateOrderControl(page.locator("#battleIntelOverlayToggle"), input);
   await waitForTutorialPhase(page, "engineer_orders");
   await captureTutorialScreenshot(page, outputPath("engineer-work.png"));
-  await page.locator('#battleIntelOverlay [data-selection-action="fortifications"]').click();
+  await activateOrderControl(page.locator('#battleIntelOverlay [data-selection-action="fortifications"]'), input);
   const recommendedEdge = page.locator("#battleFortificationFacingPreview [data-fortification-recommended='true']");
   await expect(recommendedEdge).toHaveAttribute("data-tutorial-target", "true");
   await expect(page.locator(".tutorial-spotlight:not(.hidden)")).toBeVisible();
   await expect(tutorialPanel(page)).toContainText("Build Fortifications");
   await expect(tutorialPanel(page)).toContainText("marked edge facing the nearest enemy");
   await captureTutorialScreenshot(page, outputPath("fortification-edge.png"));
-  await clickRecommendedFortificationEdge(page);
+  await clickRecommendedFortificationEdge(page, input);
+  await waitForTutorialPhase(page, "enemy_response", 15_000);
+  await expect(page.locator("#battleActivityLogList")).toContainText(/established .*fortification/i);
 
   await waitForTutorialPhase(page, "artillery_support_intro", 20_000);
   await expect(tutorialPanel(page)).toContainText("Artillery Support");
   await expect(tutorialPanel(page)).toContainText("Corps Artillery is ready off-map");
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await waitForTutorialPhase(page, "select_artillery_observer", 20_000);
   await expect(tutorialPanel(page)).toContainText("Choose Observer");
-  await clickGuidedHex(page);
+  await clickGuidedHex(page, input);
   await waitForTutorialPhase(page, "artillery_intro");
   await expect(page.locator('#battleIntelOverlay [data-selection-action="callArtillery"]')).toBeVisible();
+  await expect(page.locator('#battleIntelOverlay [data-selection-action="callArtillery"]')).toContainText("Call Corps Artillery Group");
+  await expect(tutorialPanel(page)).toContainText("Call Corps Artillery Group");
   await captureTutorialScreenshot(page, outputPath("artillery-order.png"));
-  await page.locator('#battleIntelOverlay [data-selection-action="callArtillery"]').click();
+  await activateOrderControl(page.locator('#battleIntelOverlay [data-selection-action="callArtillery"]'), input);
+  if (input === "keyboard") await expect(page.getByRole("application", { name: "Battlefield" })).toBeFocused();
   const artilleryTargets = page.locator("#battleMapCanvas .hex-cell.deployment-zone:not(.is-selected)");
   const artilleryTargetCount = await artilleryTargets.count();
   expect(artilleryTargetCount, "Call Artillery must expose an observed enemy target.").toBeGreaterThan(0);
   await expectReducedMotionTargetColor(artilleryTargets.first(), 'rgb(246, 207, 122)');
   await page.waitForTimeout(550);
-  await artilleryTargets.nth(0).click();
+  await activateBattleHex(page, artilleryTargets.nth(0), input);
+  await waitForTutorialPhase(page, "post_artillery_enemy_response", 15_000);
+  await expect(page.locator("#battleActivityLogList")).toContainText(/requested Corps Artillery.*Impact scheduled/i);
 
   await waitForTutorialPhase(page, "select_attack_unit", 15_000);
-  await clickGuidedHex(page);
+  await clickGuidedHex(page, input);
   await waitForTutorialPhase(page, "attack_intro");
   await captureTutorialScreenshot(page, outputPath("fire-order.png"));
   const attackTargets = page.locator("#battleMapCanvas .hex-cell.attack-target-highlight");
@@ -559,38 +643,82 @@ async function walkCompleteTutorial(page: Page, outputPath: (name: string) => st
   expect(attackTargetCount, "Fire Orders must expose at least one legal enemy target.").toBeGreaterThan(0);
   await expectReducedMotionTargetColor(attackTargets.first(), 'rgb(255, 107, 102)');
   await page.waitForTimeout(550);
-  await attackTargets.nth(0).click();
+  await activateBattleHex(page, attackTargets.nth(0), input);
   await expect(page.locator("#battleAttackConfirm:not(.hidden)")).toBeVisible();
-  await page.locator("#battleAttackConfirmAccept").click();
+  await expect(tutorialPanel(page)).toBeHidden();
+  await expect(page.locator("[data-fire-accuracy]")).toHaveText(/^(?:<0\.1|[0-9]+(?:\.[0-9]+)?)%$/);
+  for (const value of await page.locator(".attack-preview-outcome__value").all()) {
+    await expect(value).toBeInViewport({ ratio: 0.95 });
+  }
+  await page.screenshot({ path: outputPath("fire-report.png") });
+  if (input === "keyboard") {
+    const targetKey = await attackTargets.first().getAttribute("data-hex");
+    const map = page.getByRole("application", { name: "Battlefield" });
+    await expect(page.locator("#battleAttackConfirm")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.locator("#battleAttackConfirmCancel")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#battleAttackConfirm")).toBeHidden();
+    await expect(map).toBeFocused();
+    await waitForTutorialPhase(page, "attack_intro");
+    await expect(map.locator("[data-keyboard-cursor].attack-target-highlight")).toHaveAttribute("data-hex", targetKey!);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#battleAttackConfirm")).toBeVisible();
+    await page.keyboard.down("Escape");
+    await expect(page.locator("#battleAttackConfirm")).toBeHidden();
+    await page.keyboard.down("Escape");
+    await page.keyboard.up("Escape");
+    await expect(map.locator("[data-keyboard-cursor].attack-target-highlight")).toHaveAttribute("data-hex", targetKey!);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#battleAttackConfirm")).toBeVisible();
+  }
+  await activateOrderControl(page.locator("#battleAttackConfirmAccept"), input);
   await waitForTutorialPhase(page, "spend_activation", 15_000);
-  await expect(tutorialPanel(page)).toContainText("Click Next Group");
-  await page.locator(".enhanced-initiative-turn-controls .group-advance-btn").click();
+  await expect(tutorialPanel(page)).toContainText("When Next Group is available");
+  await activateOrderControl(page.locator(".enhanced-initiative-turn-controls .group-advance-btn"), input);
+  await waitForTutorialPhase(page, "round_handoff", 15_000);
   await waitForTutorialPhase(page, "select_smoke_unit", 20_000);
-  await clickGuidedHex(page);
+  const smokeFormation = await clickGuidedHex(page, input);
   await waitForTutorialPhase(page, "smoke_demo");
   await expect(page.locator('#battleIntelOverlay [data-selection-action="laySmoke"]')).toBeVisible();
   await expectBattleTopRailToFit(page);
   await captureTutorialScreenshot(page, outputPath("smoke-order.png"));
-  await page.locator('#battleIntelOverlay [data-selection-action="laySmoke"]').click();
+  await activateOrderControl(page.locator('#battleIntelOverlay [data-selection-action="laySmoke"]'), input);
+  if (input === "keyboard") await expect(page.getByRole("application", { name: "Battlefield" })).toBeFocused();
   const smokeTarget = page.locator("#battleMapCanvas .hex-cell.deployment-zone").first();
   await expect(smokeTarget).toBeVisible();
   await expectReducedMotionTargetColor(smokeTarget, 'rgb(246, 207, 122)');
-  await smokeTarget.click();
-  await clickFirstAvailableEdge(page);
+  await activateBattleHex(page, smokeTarget, input);
+  await expectSmokeEdgesReachable(page);
+  await captureTutorialScreenshot(page, outputPath("smoke-edge.png"));
+  await clickFirstAvailableEdge(page, input);
   await waitForTutorialPhase(page, "complete");
+  await expect(page.locator("#battleActivityLogList")).toContainText("laid a smoke screen");
   await expect(tutorialPanel(page)).toContainText("Good luck, General Field Commander.");
   await expect(page.locator(".tutorial-skip-btn")).toBeHidden();
   await expectBattleTopRailToFit(page);
   await captureTutorialScreenshot(page, outputPath("tutorial-complete.png"));
-  await continueTutorial(page);
+  await continueTutorial(page, input);
   await expect(page.locator("#tutorialOverlayContainer")).toHaveClass(/hidden/);
   await expect(page.locator(".war-room-overlay:not(.hidden)")).toHaveCount(0);
   await expectBattleTopRailContent(page, outputPath("command-rail-settings.png"));
   await walkSidebarMiniTutorials(page, outputPath);
+  if (input === "keyboard") {
+    const formationHex = page.locator(`#battleMapCanvas [data-hex="${smokeFormation}"]`);
+    if (!(await formationHex.evaluate(element => element.classList.contains("is-selected")))) {
+      await activateBattleHex(page, formationHex, input);
+    }
+    const destination = page.locator("#battleMapCanvas .hex-cell.move-option-highlight").first();
+    await expect(destination).toBeVisible();
+    await activateBattleHex(page, destination, input);
+    await expect(page.locator("#battleActivityLogList")).toContainText(`Unit moved from ${smokeFormation} to`);
+    await page.screenshot({ path: outputPath("keyboard-independent-order.png") });
+  }
 }
 
 test.describe("Training tutorial", () => {
-  test.describe.configure({ mode: "serial" });
+  // Each viewport has its own fresh context, even if another viewport fails.
+  test.describe.configure({ mode: "default" });
 
   const viewports = [
     { name: "wide desktop", width: 1680, height: 857 },
@@ -599,15 +727,31 @@ test.describe("Training tutorial", () => {
   ];
 
   for (const viewport of viewports) {
-    test(`walks through the complete first-turn command sequence on ${viewport.name}`, async ({ page }, testInfo) => {
-      // Windows WebKit spends ~5s on its five stable-frame checks per native click.
-      // This is a complete 37-step functional journey plus six command-board briefs,
-      // not a frame-rate certificate. Keep individual waits and other platforms tight.
-      const windowsWebKit = testInfo.project.name === "webkit" && process.platform === "win32";
-      test.setTimeout(windowsWebKit ? 900_000 : testInfo.project.name === "webkit" ? 300_000 : 210_000);
-      if (windowsWebKit) page.setDefaultTimeout(45_000);
-      await page.setViewportSize({ width: viewport.width, height: viewport.height });
-      await walkCompleteTutorial(page, (name) => testInfo.outputPath(name));
+    test.describe(viewport.name, () => {
+      test.use({ viewport: { width: viewport.width, height: viewport.height }, hasTouch: viewport.name === "mobile" });
+      test(`walks through the complete first-turn command sequence on ${viewport.name}`, async ({ page, hasTouch }, testInfo) => {
+        // Windows WebKit spends ~5s on its five stable-frame checks per native click.
+        // The full 37-step journey includes all six briefs. Keep individual waits tight.
+        const windowsWebKit = testInfo.project.name === "webkit" && process.platform === "win32";
+        test.setTimeout(windowsWebKit ? 900_000 : testInfo.project.name === "webkit" ? 300_000 : 210_000);
+        if (windowsWebKit) page.setDefaultTimeout(45_000);
+        const browserMessages: string[] = [];
+        page.on("pageerror", error => browserMessages.push(error.message));
+        page.on("console", entry => {
+          if (entry.type() === "error" || entry.type() === "warning") {
+            browserMessages.push(`${entry.type()} ${entry.text()}`);
+          }
+        });
+        try {
+          const input = hasTouch ? "touch" : viewport.name === "desktop" ? "keyboard" : "mouse";
+          await walkCompleteTutorial(page, (name) => testInfo.outputPath(name), input);
+          expect(browserMessages).toEqual([]);
+        } finally {
+          const browserLog = testInfo.outputPath("browser-console.txt");
+          await writeFile(browserLog, browserMessages.join("\n") || "No browser warnings or errors captured.");
+          await testInfo.attach("browser warnings and errors", { path: browserLog, contentType: "text/plain" });
+        }
+      });
     });
   }
 });

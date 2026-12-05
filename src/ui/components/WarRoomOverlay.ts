@@ -731,36 +731,33 @@ export class WarRoomOverlay {
           .join("");
       }
       case "requisitions": {
-        // Display outstanding requisitions in a tabular layout to show fulfillment status at a glance.
         const requisitions = (payload as RequisitionRecord[]) ?? [];
-        const rows = requisitions.length > 0
-          ? requisitions
-            .map(
-              (req) => `
-                <tr>
-                  <th scope="row">${this.escapeHtml(req.item)}</th>
-                  <td>${this.escapeHtml(req.quantity ?? "N/A")}</td>
-                  <td>${this.escapeHtml(req.status.toUpperCase())}</td>
-                  <td>${this.escapeHtml(req.requestedBy ?? "Anonymous")}</td>
-                  <td>${this.escapeHtml(req.updatedAt)}</td>
-                </tr>
-              `
-            )
-            .join("")
-          : "";
+        const columns = ["Qty", "Status", "Requested By", "Updated"];
+        const rows = requisitions.map((request) => {
+          const values = [request.quantity ?? "N/A", request.status.toUpperCase(), request.requestedBy ?? "Anonymous", request.updatedAt];
+          return `
+            <tr role="row">
+              <th scope="row" role="rowheader">${this.escapeHtml(request.item)}</th>
+              ${columns.map((column, index) => `
+                <td role="cell">
+                  <span class="war-room-requisition-field" aria-hidden="true">${column}</span>
+                  <span>${this.escapeHtml(values[index])}</span>
+                </td>
+              `).join("")}
+            </tr>
+          `;
+        }).join("");
+        // Keep table relationships when compact CSS reflows the rows into labeled fields.
         const tableMarkup = requisitions.length > 0
           ? `
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Item</th>
-                  <th scope="col">Qty</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Requested By</th>
-                  <th scope="col">Updated</th>
+            <table role="table" aria-label="Requisition requests">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Item</th>
+                  ${columns.map((column) => `<th scope="col" role="columnheader">${column}</th>`).join("")}
                 </tr>
               </thead>
-              <tbody>${rows}</tbody>
+              <tbody role="rowgroup">${rows}</tbody>
             </table>
           `
           : "";

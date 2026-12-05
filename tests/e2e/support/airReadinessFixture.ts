@@ -9,14 +9,18 @@ import type { TerrainDictionary } from '../../../src/core/types';
 let manager: PopupManager | null = null;
 
 /** Exercise the real popup and sidebar renderer with authored data, without starting a battle. */
-export function mountAirReadinessFixture(): void {
+export function mountAirReadinessFixture(withStrikeWing = false): void {
   const scenario = normalizeScenarioSource(scenarioSource, { turnLimit: scenarioSource.turnLimit });
+  const playerSide = scenario.sides.Player;
+  if (withStrikeWing) playerSide.units.push({ type: 'Bomber', unitId: 'brief-strike-wing', hex: { q: 5, r: 5 },
+    strength: 100, experience: 0, ammo: 4, fuel: 60, entrench: 0, facing: 'SE', preDeployed: true });
   ensureBattleState().initializeEngine({
     scenario, unitTypes,
     // Authored terrain JSON supplies the production dictionary; JSON does not retain its key union.
     terrain: terrainSource as TerrainDictionary,
-    playerSide: scenario.sides.Player, botSide: scenario.sides.Bot
+    playerSide, botSide: scenario.sides.Bot
   });
+  if (withStrikeWing) ensureBattleState().ensureGameEngine().beginDeployment();
   manager = new PopupManager();
   manager.openPopup('airSupport');
 }

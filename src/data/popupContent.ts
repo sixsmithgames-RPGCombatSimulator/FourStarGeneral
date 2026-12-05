@@ -845,6 +845,7 @@ export const popupContentRegistry: PopupContentDefinition[] = [
         }
         .recon-observer-card {
           display: grid;
+          align-self: start;
           grid-template-columns: 3.9rem minmax(0, 1fr);
           gap: 0.55rem;
           align-items: stretch;
@@ -1331,11 +1332,12 @@ export const popupContentRegistry: PopupContentDefinition[] = [
         @media (max-width: 720px) {
           .logistics-alert-strip,
           .logistics-resource-grid,
-          .logistics-resource-card__metrics,
           .logistics-convoy-item,
           .logistics-priority-card__row {
             grid-template-columns: 1fr;
           }
+          .logistics-resource-card { gap: 0.36rem; padding: 0.5rem 0.65rem; }
+          .logistics-resource-card__metrics { margin: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
           .logistics-priority-card__summary p {
             white-space: normal;
           }

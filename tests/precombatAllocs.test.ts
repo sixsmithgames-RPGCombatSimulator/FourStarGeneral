@@ -339,7 +339,7 @@ registerTest("PRECOMBAT_IMPLEMENTED_LOGISTICS_RESPECT_QUANTITIES_CAPS_AND_BUDGET
   let startingSpend = 0;
   let budget = 0;
 
-  await Given("a precombat screen rendering the logistics allocation list", async () => {
+  await Given("a precombat screen rendering the logistics allocation list after the commander skips training guidance", async () => {
     const fakeScreenManager: IScreenManager = {
       showScreen: () => {},
       showScreenById: () => {},
@@ -352,6 +352,7 @@ registerTest("PRECOMBAT_IMPLEMENTED_LOGISTICS_RESPECT_QUANTITIES_CAPS_AND_BUDGET
     screen.renderMiniMap = () => {};
     screen.initialize();
     screen.setup("training", null, "Normal");
+    ensureTutorialState().skipTutorial();
     const infantry = document.querySelector<HTMLButtonElement>('#allocationUnitList [data-key="infantry"][data-action="increment"]');
     assert.ok(infantry); infantry.click();
     startingSpend = spent(); budget = startingSpend + remaining();

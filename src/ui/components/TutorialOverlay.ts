@@ -8,9 +8,10 @@ import {
   type TutorialPhase,
   type TutorialProgress
 } from "../../state/TutorialState";
-import { getTutorialStep, getNextPhase, getPreviousPhase, getTutorialStepNumber, type TutorialStep } from "../../data/tutorialSteps";
+import { getTutorialStep, getNextPhase, getPrecombatPhases, getPreviousPhase, getTutorialStepNumber, type TutorialStep } from "../../data/tutorialSteps";
 import {
   getSidebarMiniTutorial,
+  LOGISTICS_PRIORITY_COMMITTED_EVENT,
   SIDEBAR_MINI_TUTORIAL_EVENT,
   type SidebarMiniTutorialDefinition,
   type SidebarMiniTutorialKey,
@@ -18,6 +19,8 @@ import {
   type SidebarMiniTutorialStep
 } from "../../data/sidebarMiniTutorials";
 import { ensureRosterInitialized, findGeneralById } from "../../utils/rosterStorage";
+
+const REQUISITION_PHASES = new Set(getPrecombatPhases());
 
 const TOP_DOCKED_BATTLE_PHASES = new Set<TutorialPhase>([
   "initiative_order",
@@ -58,6 +61,7 @@ export class TutorialOverlay {
   private unsubscribe: (() => void) | null = null;
   private currentStep: TutorialStep | null = null;
   private lastRenderedPhase: TutorialPhase | null = null;
+  private focusBeforeOpening: HTMLElement | null = null;
   private syncingCanProceed = false;
   private onViewportChange: ((event: Event) => void) | null = null;
   private domObserver: MutationObserver | null = null;
@@ -150,6 +154,7 @@ export class TutorialOverlay {
       // Capture panel actions before dynamic boards (notably Air Support) rerender
       // and detach the clicked control during their own click handler.
       document.addEventListener("click", this.sidebarMiniTutorialInteractionListener, true);
+      document.addEventListener(LOGISTICS_PRIORITY_COMMITTED_EVENT, this.sidebarMiniTutorialInteractionListener);
     }
   }
 
@@ -174,8 +179,10 @@ export class TutorialOverlay {
     }
     if (this.sidebarMiniTutorialInteractionListener) {
       document.removeEventListener("click", this.sidebarMiniTutorialInteractionListener, true);
+      document.removeEventListener(LOGISTICS_PRIORITY_COMMITTED_EVENT, this.sidebarMiniTutorialInteractionListener);
       this.sidebarMiniTutorialInteractionListener = null;
     }
+    document.removeEventListener("focusin", this.handleDocumentFocus);
     this.removeOverlayElements();
   }
 
@@ -188,8 +195,8 @@ export class TutorialOverlay {
     this.container.id = "tutorialOverlayContainer";
     this.container.className = "tutorial-overlay-container hidden";
     this.container.setAttribute("role", "dialog");
-    this.container.setAttribute("aria-modal", "true");
     this.container.setAttribute("aria-label", "Tutorial");
+    this.container.setAttribute("aria-describedby", "tutorialStepDescription");
 
     // Semi-transparent backdrop
     this.backdropElement = document.createElement("div");
@@ -202,6 +209,7 @@ export class TutorialOverlay {
     // Main tutorial panel
     this.panelElement = document.createElement("div");
     this.panelElement.className = "tutorial-panel";
+    this.panelElement.tabIndex = -1;
     this.panelElement.innerHTML = `
       <div class="tutorial-panel-header">
         <span class="tutorial-step-indicator"></span>
@@ -212,7 +220,7 @@ export class TutorialOverlay {
       </div>
       <div class="tutorial-panel-content">
         <h3 class="tutorial-title"></h3>
-        <p class="tutorial-description"></p>
+        <p class="tutorial-description" id="tutorialStepDescription"></p>
       </div>
       <div class="tutorial-panel-footer">
         <button type="button" class="tutorial-action-btn primary-button">Continue</button>
@@ -253,20 +261,16 @@ export class TutorialOverlay {
     backBtn?.addEventListener("click", () => this.handleBack());
     skipBtn?.addEventListener("click", () => this.handleSkip());
 
-    // Handle keyboard navigation
-    this.container?.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        this.handleSkip();
-      } else if (e.key === "Enter" || e.key === " ") {
-        this.handleAction();
-      }
-    });
+    // The browser already activates each focused button on Enter or Space.
+    this.container?.addEventListener("keydown", (event) => this.handleTutorialKeydown(event));
+    document.addEventListener("focusin", this.handleDocumentFocus);
 
     if (!this.onViewportChange) {
       this.onViewportChange = (event) => {
-        if (event.type === "resize" && this.activeMiniTutorial && this.currentStep?.highlightFirstMatch
-          && this.currentStep.highlightSelector) {
-          this.scrollTargetIntoView(this.currentStep.highlightSelector);
+        const step = this.currentStep;
+        if (event.type === "resize" && step?.highlightSelector &&
+          (this.isMobileRequisitionStep(step) || (this.activeMiniTutorial && step.highlightFirstMatch))) {
+          this.scrollTargetIntoView(step.highlightSelector);
         }
         // Keep spotlight/panel aligned as the UI changes (scrolling, resize, popups opening)
         if (this.currentStep?.highlightSelector && this.currentStep.showSpotlight !== false) {
@@ -278,6 +282,48 @@ export class TutorialOverlay {
       // Capture scroll events from nested scroll containers (sidebars/panels)
       window.addEventListener("scroll", this.onViewportChange, true);
     }
+  }
+
+  /** Keeps keyboard input within prompts that block interaction with the field. */
+  private handleTutorialKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape" && this.currentStep?.phase !== "complete") {
+      event.preventDefault();
+      this.handleSkip();
+      return;
+    }
+    if (event.key !== "Tab" || this.container?.getAttribute("aria-modal") !== "true") return;
+
+    const controls = Array.from(this.container.querySelectorAll<HTMLButtonElement>("button"))
+      .filter((button) => !button.disabled && !button.hidden && button.style.display !== "none");
+    const index = controls.findIndex((button) => button === document.activeElement);
+    const nextIndex = event.shiftKey
+      ? (index <= 0 ? controls.length - 1 : index - 1)
+      : (index + 1) % controls.length;
+    event.preventDefault();
+    controls[nextIndex]?.focus({ preventScroll: true });
+  }
+
+  /** Reclaims modal focus after the screen transition returns focus to the game. */
+  private readonly handleDocumentFocus = (event: FocusEvent): void => {
+    if (!this.container || this.container.classList.contains("hidden")
+      || this.container.getAttribute("aria-modal") !== "true"
+      || !(event.target instanceof HTMLElement) || this.container.contains(event.target)
+      || this.isScreenTransitionActive()) return;
+    this.focusBeforeOpening ??= event.target;
+    this.focusTutorialStep();
+  };
+
+  /** Lets the higher screen-transition status own focus until it clears. */
+  private isScreenTransitionActive(): boolean {
+    return document.querySelector("#screenTransitionStatus:not(.hidden)") !== null;
+  }
+
+  /** Focuses Continue on briefing steps or the text when a real game action is required. */
+  private focusTutorialStep(): void {
+    if (!this.panelElement || this.isScreenTransitionActive()) return;
+    const action = this.panelElement.querySelector<HTMLButtonElement>(".tutorial-action-btn:not([hidden]):enabled");
+    (action ?? this.panelElement).focus({ preventScroll: true });
   }
 
   /**
@@ -309,10 +355,17 @@ export class TutorialOverlay {
       return;
     }
 
+    const phaseChanged = this.lastRenderedPhase !== progress.currentPhase;
+    const active = document.activeElement;
+    const previousTarget = this.currentStep?.highlightSelector;
+    const focusWasPartOfStep = this.container?.contains(active) || (previousTarget && active?.closest(previousTarget));
     this.currentStep = step;
     this.lastRenderedPhase = progress.currentPhase;
     this.show();
     this.renderStep(step);
+    if (phaseChanged && (focusWasPartOfStep || step.waitForAction !== true || document.activeElement === document.body)) {
+      this.focusTutorialStep();
+    }
   }
 
   private handleSidebarMiniTutorialRequest(event: CustomEvent<SidebarMiniTutorialRequest>): void {
@@ -336,6 +389,7 @@ export class TutorialOverlay {
 
     this.show();
     this.renderSidebarMiniTutorialStep();
+    this.focusTutorialStep();
   }
 
   private renderSidebarMiniTutorialStep(): void {
@@ -382,6 +436,7 @@ export class TutorialOverlay {
     if (skipBtn) {
       skipBtn.style.display = "";
       skipBtn.textContent = "Close";
+      skipBtn.setAttribute("aria-label", "Close brief");
     }
 
     const titleEl = this.panelElement.querySelector(".tutorial-title");
@@ -430,7 +485,8 @@ export class TutorialOverlay {
 
   private handleSidebarMiniTutorialInteraction(event: Event): void {
     const tutorial = this.activeMiniTutorial;
-    const miniStep = tutorial?.steps[this.activeMiniTutorialStepIndex];
+    const stepIndex = this.activeMiniTutorialStepIndex;
+    const miniStep = tutorial?.steps[stepIndex];
     const target = event.target;
     if (!tutorial || !(target instanceof Element)) {
       return;
@@ -446,12 +502,16 @@ export class TutorialOverlay {
       return;
     }
 
-    if (!target.closest(miniStep.waitForActionSelector)) {
+    const control = target.closest(miniStep.waitForActionSelector);
+    if (!control) {
       return;
     }
 
+    if (tutorial.key === "logistics" && (event.type !== LOGISTICS_PRIORITY_COMMITTED_EVENT ||
+      !control.hasAttribute("data-tutorial-target"))) return;
+
     window.setTimeout(() => {
-      if (this.activeMiniTutorial === tutorial) {
+      if (this.activeMiniTutorial === tutorial && this.activeMiniTutorialStepIndex === stepIndex) {
         this.advanceSidebarMiniTutorial();
       }
     }, 0);
@@ -464,8 +524,10 @@ export class TutorialOverlay {
     }
 
     if (this.activeMiniTutorialStepIndex < tutorial.steps.length - 1) {
+      const focusWasInTutorial = this.container?.contains(document.activeElement);
       this.activeMiniTutorialStepIndex += 1;
       this.renderSidebarMiniTutorialStep();
+      if (focusWasInTutorial) this.focusTutorialStep();
       return;
     }
 
@@ -481,7 +543,7 @@ export class TutorialOverlay {
 
     this.activeMiniTutorial = null;
     if (this.container) {
-      this.container.setAttribute("aria-modal", "true");
+      this.container.setAttribute("aria-modal", String(step.waitForAction !== true));
       this.container.setAttribute("aria-label", step.title);
     }
     const tutorialState = ensureTutorialState();
@@ -507,6 +569,7 @@ export class TutorialOverlay {
     if (skipBtn) {
       skipBtn.style.display = step.phase === "complete" ? "none" : "";
       skipBtn.textContent = "Skip";
+      skipBtn.setAttribute("aria-label", "Skip tutorial");
     }
 
     // Update title and description
@@ -624,9 +687,13 @@ export class TutorialOverlay {
     if (this.domObserver) {
       return;
     }
-    this.domObserver = new MutationObserver(() => {
-      if (!this.currentStep?.highlightSelector) {
+    this.domObserver = new MutationObserver((records) => {
+      if (!this.currentStep?.highlightSelector || records.every(({ target }) => this.container?.contains(target))) {
         return;
+      }
+      if (records.some(({ target }) => target instanceof HTMLElement && target.id === "screenTransitionStatus") &&
+        this.container?.getAttribute("aria-modal") === "true" && !this.container.contains(document.activeElement)) {
+        this.focusTutorialStep();
       }
 
       // Debounce mutation bursts to avoid feedback loops (anchoring itself mutates DOM).
@@ -669,7 +736,7 @@ export class TutorialOverlay {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["class", "style", "hidden", "aria-hidden", "data-panel-collapsed"]
+      attributeFilter: ["class", "style", "hidden", "disabled", "aria-hidden", "data-panel-collapsed"]
     });
   }
 
@@ -748,17 +815,24 @@ export class TutorialOverlay {
     const targetElement = this.getPrimaryHighlightTarget(selector);
     if (!targetElement) return;
 
-    // Premium anchoring: if this is a map tile, delegate to the battle map's viewport controller.
-    // Map tiles use SVG `<g>` elements and typically have `data-hex` or `data-q` attributes.
-    // The native `.scrollIntoView` interacts poorly with our custom ZoomPanControls viewport.
-    if (selector.includes("[data-hex=") || selector.includes("[data-q=") || targetElement.tagName.toLowerCase() === "g") {
-      // Dispatch a generic event so BattleScreen can hook into it.
-      const event = new CustomEvent("tutorial:focusHex", {
-        detail: { selector, element: targetElement }
-      });
-      document.dispatchEvent(event);
+    if (this.currentStep && this.isMobileRequisitionStep(this.currentStep)) {
+      this.positionPanelForCurrentStep();
+      // When there is room for the card, keep the formation name and the quantity
+      // together. Nearest-edge scrolling preserves the position on repeated purchases.
+      const card = targetElement.closest<HTMLElement>(".allocation-item");
+      const list = targetElement.closest<HTMLElement>(".allocation-items");
+      const page = targetElement.closest<HTMLElement>(".screen-content");
+      const nearest = { behavior: "auto", block: "nearest", inline: "nearest" } as const;
+      if (card && list && page && card.offsetHeight <= Math.min(list.clientHeight, page.clientHeight)) {
+        card.scrollIntoView(nearest);
+      }
+      targetElement.scrollIntoView(nearest);
+      return;
+    }
 
-      // Reposition instantly since we let the map handle smooth panning
+    // BattleScreen frames map orders and deployment zones. The spotlight follows the
+    // map's projected tile and leaves the player's pan and zoom in place.
+    if (selector.includes("[data-hex=") || selector.includes("[data-q=") || targetElement.tagName.toLowerCase() === "g") {
       this.positionSpotlight(selector);
       this.positionPanelForCurrentStep();
       return;
@@ -925,7 +999,20 @@ export class TutorialOverlay {
     const waitClass = step.waitForAction === true ? " tutorial-wait-step" : "";
     const battleDockClass = this.isTopDockedBattleStep(step) ? " tutorial-battle-docked" : "";
     const boundedCardClass = this.activeMiniTutorial && step.highlightFirstMatch ? " tutorial-bounded-card" : "";
-    this.panelElement.className = `tutorial-panel tutorial-position-${step.position} ${phaseClass}${waitClass}${battleDockClass}${boundedCardClass}`;
+    const requisitionDockClass = this.isMobileRequisitionStep(step) ? " tutorial-requisition-docked" : "";
+    const panelClass = `tutorial-panel tutorial-position-${step.position} ${phaseClass}${waitClass}${battleDockClass}${boundedCardClass}${requisitionDockClass}`;
+    if (this.panelElement.className !== panelClass) this.panelElement.className = panelClass;
+
+    if (requisitionDockClass) {
+      const precombat = document.getElementById("precombatScreen");
+      const dock = this.panelElement.getBoundingClientRect();
+      const clearance = `${Math.max(0, Math.ceil(window.innerHeight - dock.top) + 8)}px`;
+      if (precombat && precombat.style.getPropertyValue("--tutorial-requisition-clearance") !== clearance) {
+        precombat.style.setProperty("--tutorial-requisition-clearance", clearance);
+      }
+      this.updateArrow(step);
+      return;
+    }
 
     // Viewport boundaries with minimum margin
     const viewportMargin = 20;
@@ -940,9 +1027,16 @@ export class TutorialOverlay {
     if (this.isTopDockedBattleStep(step)) {
       const battleHeader = document.querySelector<HTMLElement>(".battle-map-header");
       const headerRect = battleHeader?.getBoundingClientRect();
-      const preferredTop = (headerRect?.bottom ?? viewportMargin) + (viewportWidth <= 768 ? 8 : 12);
+      const compactLayout = viewportWidth <= 768;
+      const preferredTop = (headerRect?.bottom ?? viewportMargin) + (compactLayout ? 8 : 12);
       const maxTop = Math.max(viewportMargin, viewportHeight - panelHeight - viewportMargin);
-      const dockTop = Math.max(viewportMargin, Math.min(preferredTop, maxTop));
+      let dockTop = Math.max(viewportMargin, Math.min(preferredTop, maxTop));
+      if (compactLayout && step.phase === "intel_overlay_expand") {
+        const card = document.getElementById("battleIntelOverlay")?.getBoundingClientRect();
+        if (card && card.top < dockTop + panelHeight && card.bottom + 12 <= maxTop) {
+          dockTop = Math.max(dockTop, card.bottom + 12);
+        }
+      }
       this.panelElement.style.setProperty("--tutorial-dock-top", `${dockTop}px`);
       this.panelElement.style.right = `${viewportMargin}px`;
       this.panelElement.style.top = `${dockTop}px`;
@@ -1208,31 +1302,40 @@ export class TutorialOverlay {
    * Shows the tutorial overlay.
    */
   private show(): void {
-    if (this.container) {
-      this.container.classList.remove("hidden");
-      // Focus the panel for accessibility
-      this.panelElement?.focus();
-    }
+    if (!this.container?.classList.contains("hidden")) return;
+    const active = document.activeElement;
+    this.focusBeforeOpening = active instanceof HTMLElement && !this.isScreenTransitionActive() ? active : null;
+    this.container.classList.remove("hidden");
   }
 
   /**
    * Hides the tutorial overlay.
    */
   private hide(): void {
+    const restoreFocus = this.container?.contains(document.activeElement);
     if (this.container) {
       this.container.classList.add("hidden");
     }
     this.activeMiniTutorial = null;
     this.activeMiniTutorialStepIndex = 0;
+    this.currentStep = null;
+    this.lastRenderedPhase = null;
+    this.stopDomObserver();
+    this.clearAnchorRetry();
     this.hideSpotlight();
     ensureTutorialState().clearHighlight();
+    if (restoreFocus) {
+      const origin = this.focusBeforeOpening;
+      const destination = origin && origin !== document.body && origin.getClientRects().length > 0
+        ? origin
+        : document.querySelector<HTMLElement>("#app .screen[aria-hidden='false']");
+      if (destination?.classList.contains("screen") && !destination.hasAttribute("tabindex")) destination.tabIndex = -1;
+      destination?.focus({ preventScroll: true });
+    }
+    this.focusBeforeOpening = null;
   }
 
   private dismissSidebarMiniTutorial(): void {
-    this.activeMiniTutorial = null;
-    this.currentStep = null;
-    this.stopDomObserver();
-    this.clearAnchorRetry();
     this.hide();
   }
 
@@ -1313,6 +1416,11 @@ export class TutorialOverlay {
 
   private isTopDockedBattleStep(step: TutorialStep): boolean {
     return TOP_DOCKED_BATTLE_PHASES.has(step.phase);
+  }
+
+  /** Keeps precombat orders in the same mobile dock through the deployment handoff. */
+  private isMobileRequisitionStep(step: TutorialStep): boolean {
+    return window.innerWidth <= 768 && step.waitForAction === true && REQUISITION_PHASES.has(step.phase);
   }
 
   /**

@@ -71,6 +71,7 @@ import {
 } from "../../rendering/HexMapRenderer";
 import { CoordinateSystem } from "../../rendering/CoordinateSystem";
 import { MapViewport } from "../controls/MapViewport";
+import { BattleMapKeyboard } from "../controls/BattleMapKeyboard";
 import { ZoomPanControls } from "../controls/ZoomPanControls";
 import { DeploymentPanel, type DeploymentPanelCriticalError, type SelectedHexContext } from "../components/DeploymentPanel";
 import { BattleLoadout } from "../components/BattleLoadout";
@@ -85,8 +86,10 @@ import {
   formatDamageAmount as presentDamageAmount,
   formatDamageTypes as presentDamageTypes,
   formatEquipmentDelta as presentEquipmentDelta,
+  formatExpectedContacts,
   formatPersonnelDelta as presentPersonnelDelta,
   formatReadinessValue as presentReadinessValue,
+  formatShotAccuracy,
   formatStatusTransitions as presentStatusTransitions,
   renderReadinessProjectionRows as presentReadinessProjectionRows,
   renderWeaponStatusEffects as presentWeaponStatusEffects
@@ -265,7 +268,7 @@ export class BattleScreen {
   private readonly unitTypes: UnitTypeDictionary;
   private readonly terrain: TerrainDictionary;
   private element: HTMLElement;
-  private keyboardNavigationHandler: (event: KeyboardEvent) => void;
+  private mapKeyboard: BattleMapKeyboard | null = null;
   private screenShownHandler: (event: Event) => void;
   private defaultSelectionKey: string | null;
   private deploymentPrimed = false;
@@ -608,7 +611,7 @@ export class BattleScreen {
 
     const shots = preview.result.shots;
     const expectedHitsValue = Math.max(0, preview.result.expectedHits);
-    const expectedHits = expectedHitsValue.toFixed(1);
+    const expectedHits = this.escapeHtml(formatExpectedContacts(expectedHitsValue));
     const effectiveAP = Math.round(preview.result.effectiveAP);
     const facingArmor = Math.round(preview.result.facingArmor);
     const attackerStrength = preview.attacker.strength;
@@ -690,7 +693,7 @@ export class BattleScreen {
       `Range table ${rangeTableAccuracy.toFixed(1)}% x Unit accuracy x${unitAccuracyScalar.toFixed(2)} (${attackerDef.accuracyBase}/${attackerProfile.accuracyReference}) = ${baseAccuracyPercent.toFixed(1)}%, ` +
       `Base ${baseAccuracyPercent.toFixed(1)}% x Cmd +${commanderBonusPct}% = ${afterCommander.toFixed(1)}%, ` +
       `After Cmd ${afterCommander.toFixed(1)}% x Exp +${experienceBonusPct}% = ${afterExperience.toFixed(1)}%, ` +
-      `After Exp ${afterExperience.toFixed(1)}% x Signature ${signatureMultiplier.toFixed(2)} (${defenderDef.combat.signature}) = ${afterSignature.toFixed(1)}% x Terrain ${terrainMultiplier.toFixed(2)} (${terrainDeltaText}) = ${afterTerrain.toFixed(1)}% x Spot ${spottedMultiplier.toFixed(2)} = ${finalPreClamp.toFixed(1)}% -> Final ${accuracyDetails.final.toFixed(1)}%`;
+      `After Exp ${afterExperience.toFixed(1)}% x Signature ${signatureMultiplier.toFixed(2)} (${defenderDef.combat.signature}) = ${afterSignature.toFixed(1)}% x Terrain ${terrainMultiplier.toFixed(2)} (${terrainDeltaText}) = ${afterTerrain.toFixed(1)}% x Spot ${spottedMultiplier.toFixed(2)} = ${finalPreClamp.toFixed(1)}% -> Final ${formatShotAccuracy(accuracyDetails.final)}`;
 
     const statusConversionLine =
       `Contact model ${baseDamagePerHit.toFixed(3)} x Exp x${damageExperienceScalar.toFixed(2)} = ${preCommanderDamagePerHit.toFixed(3)} x ${attackStatLabel} x${attackScalar.toFixed(2)} (${attackStatValue}/${attackReference}) = ${afterAttackScalarDamagePerHit.toFixed(3)} x ${penetrationMathLine} = ${afterPenetrationDamagePerHit.toFixed(3)} x Cmd x${commanderDamageScalar.toFixed(2)} = ${prePayloadDamagePerHit.toFixed(3)}; status effects come from per-weapon hit distributions and the target's current personnel/equipment pools`;
@@ -710,7 +713,7 @@ export class BattleScreen {
     const attackerRangeText = `${attackerRangeMin * 250}m-${attackerRangeMax >= 10 ? `${(attackerRangeMax * 0.25).toFixed(1)}km` : `${attackerRangeMax * 250}m`}`;
 
     const profile = this.describeAttackProfile(attackerUnit ?? preview.attacker, commandState);
-    const roundedAccuracy = Math.round(finalAccuracyPercent);
+    const accuracyValue = this.escapeHtml(formatShotAccuracy(finalAccuracyPercent));
     const penetrationSummary = facingArmor <= 0
       ? "Unarmored Target"
       : effectiveAP > facingArmor
@@ -733,9 +736,9 @@ export class BattleScreen {
       ? "Low-probability volley: suppression is likely, but confirmed losses are unlikely without more hits."
       : null;
 
-    const accuracyToneClass = roundedAccuracy >= 75
+    const accuracyToneClass = finalAccuracyPercent >= 75
       ? "attack-preview-outcome__value--good"
-      : roundedAccuracy >= 50
+      : finalAccuracyPercent >= 50
         ? "attack-preview-outcome__value--warning"
         : "attack-preview-outcome__value--danger";
     const defenderDamageToneClass = projectedTargetDamage >= 20
@@ -756,9 +759,7 @@ export class BattleScreen {
         ? `Projected attacker strength: ${this.formatReadinessValue(projectedAttackerStrength)}%. ${projectedRetaliationSummary}. ${preview.retaliationNote}`
         : `Projected attacker strength: ${this.formatReadinessValue(projectedAttackerStrength)}%. ${projectedRetaliationSummary}`
       : preview.retaliationNote ?? "No return fire expected.";
-    const accuracySummary = supportsStances
-      ? `${profile.title} stance selected.`
-      : "Direct-fire calculation.";
+    const accuracySummary = "Chance for each shot. The readiness forecast covers the whole volley.";
     const summaryFootnote = supportsStances
       ? `Current stance: ${profile.title}. ${profile.note}`
       : "Direct fire profile. Non-foot formations use a single firing mode.";
@@ -769,6 +770,32 @@ export class BattleScreen {
           <span class="attack-preview-rangebar__label">Engagement Range</span>
           <strong class="attack-preview-rangebar__value">${realWorldDistanceKm}</strong>
         </div>
+
+        <section class="attack-preview-outcome">
+          <div class="attack-preview-outcome__header">
+            <span class="attack-preview-outcome__eyebrow">Expected Outcome</span>
+            <p class="attack-preview-outcome__summary">The core decision is how much damage you expect to deal and how much fire may come back.</p>
+          </div>
+          <div class="attack-preview-outcome__grid">
+            <article class="attack-preview-outcome__metric">
+              <span class="attack-preview-outcome__label">Target readiness loss</span>
+              <strong class="attack-preview-outcome__value ${defenderDamageToneClass}">${this.formatReadinessValue(projectedTargetDamage)}%</strong>
+              <span class="attack-preview-outcome__subtext">Projected defender strength: ${this.formatReadinessValue(projectedDefenderStrength)}%. ${this.escapeHtml(projectedTargetSummary)}</span>
+            </article>
+
+            <article class="attack-preview-outcome__metric">
+              <span class="attack-preview-outcome__label">Return fire</span>
+              <strong class="attack-preview-outcome__value ${retaliationToneClass}">${retaliationValue}</strong>
+              <span class="attack-preview-outcome__subtext">${this.escapeHtml(retaliationSummary)}</span>
+            </article>
+
+            <article class="attack-preview-outcome__metric">
+              <span class="attack-preview-outcome__label">Hit chance per shot</span>
+              <strong data-fire-accuracy class="attack-preview-outcome__value ${accuracyToneClass}">${accuracyValue}</strong>
+              <span class="attack-preview-outcome__subtext">${this.escapeHtml(accuracySummary)}</span>
+            </article>
+          </div>
+        </section>
 
         <div class="attack-preview-matchup">
           <section class="attack-preview-card attack-preview-card--attacker">
@@ -803,32 +830,6 @@ export class BattleScreen {
             </div>
           </section>
         </div>
-
-        <section class="attack-preview-outcome">
-          <div class="attack-preview-outcome__header">
-            <span class="attack-preview-outcome__eyebrow">Expected Outcome</span>
-            <p class="attack-preview-outcome__summary">The core decision is how much damage you expect to deal and how much fire may come back.</p>
-          </div>
-          <div class="attack-preview-outcome__grid">
-            <article class="attack-preview-outcome__metric">
-              <span class="attack-preview-outcome__label">Target readiness loss</span>
-              <strong class="attack-preview-outcome__value ${defenderDamageToneClass}">${this.formatReadinessValue(projectedTargetDamage)}%</strong>
-              <span class="attack-preview-outcome__subtext">Projected defender strength: ${this.formatReadinessValue(projectedDefenderStrength)}%. ${this.escapeHtml(projectedTargetSummary)}</span>
-            </article>
-
-            <article class="attack-preview-outcome__metric">
-              <span class="attack-preview-outcome__label">Return fire</span>
-              <strong class="attack-preview-outcome__value ${retaliationToneClass}">${retaliationValue}</strong>
-              <span class="attack-preview-outcome__subtext">${this.escapeHtml(retaliationSummary)}</span>
-            </article>
-
-            <article class="attack-preview-outcome__metric">
-              <span class="attack-preview-outcome__label">Accuracy</span>
-              <strong class="attack-preview-outcome__value ${accuracyToneClass}">${roundedAccuracy}%</strong>
-              <span class="attack-preview-outcome__subtext">${this.escapeHtml(accuracySummary)}</span>
-            </article>
-          </div>
-        </section>
 
         <p class="attack-preview-footnote">${this.escapeHtml(summaryFootnote)}</p>
 
@@ -924,8 +925,8 @@ export class BattleScreen {
                     </li>
                     ` : ''}
                     <li class="combat-factor">
-                      <span class="combat-factor__label">Final Accuracy</span>
-                      <span class="combat-factor__value combat-factor__value--final">${roundedAccuracy}%</span>
+                      <span class="combat-factor__label">Final Hit Chance Per Shot</span>
+                      <span class="combat-factor__value combat-factor__value--final">${accuracyValue}</span>
                     </li>
                   </ul>
                 </div>
@@ -1949,6 +1950,9 @@ export class BattleScreen {
     this.hideAttackDialog();
     this.currentAttackStance = null;
     if (this.pendingAttack) {
+      if (this.playerAttackHexes.has(this.pendingAttack.target)) {
+        this.mapKeyboard?.restoreTarget(this.pendingAttack.target);
+      }
       this.announceBattleUpdate("Attack cancelled. Select a new target or continue maneuvering.");
     }
     this.pendingAttack = null;
@@ -2353,7 +2357,7 @@ export class BattleScreen {
       this.attackDialogPreviouslyFocused = activeElement instanceof HTMLElement ? activeElement : null;
       this.attackConfirmDialog.addEventListener("keydown", this.attackDialogKeydownHandler);
       this.attackConfirmationLocked = false;
-      this.attackConfirmAccept.focus();
+      this.attackConfirmDialog.focus();
     }
   }
 
@@ -2686,7 +2690,9 @@ export class BattleScreen {
       const activeElement = document.activeElement;
       this.fortificationDialogPreviouslyFocused = activeElement instanceof HTMLElement ? activeElement : null;
       this.fortificationFacingDialog.addEventListener("keydown", this.fortificationDialogKeydownHandler);
-      this.fortificationFacingDialog.focus();
+      const edge = this.fortificationFacingDialog.querySelector<SVGElement>('[data-fortification-recommended="true"]');
+      if (edge) edge.focus({ preventScroll: true });
+      else this.fortificationFacingDialog.focus();
     }
   }
 
@@ -2704,7 +2710,7 @@ export class BattleScreen {
   }
 
   private handleFortificationDialogKeydown(event: KeyboardEvent): void {
-    if (!this.fortificationFacingDialog) {
+    if (!this.fortificationFacingDialog || event.defaultPrevented) {
       return;
     }
 
@@ -2723,7 +2729,7 @@ export class BattleScreen {
         const edge = this.normalizeFortificationEdgeFacing(edgeElement?.getAttribute("data-fortification-edge"));
         if (edge) {
           event.preventDefault();
-          void this.handleConfirmFortificationFacing(edge);
+          if (!event.repeat) void this.handleConfirmFortificationFacing(edge);
         }
         return;
       }
@@ -2757,7 +2763,7 @@ export class BattleScreen {
     const selectors = [
       "button",
       "[href]",
-      "input",
+      "input", "summary",
       "select",
       "textarea",
       '[tabindex]:not([tabindex="-1"])'
@@ -2890,6 +2896,13 @@ export class BattleScreen {
       return;
     }
     if (tutorialState.getProgress().canProceed) {
+      return;
+    }
+    // These commands have already committed and updated their controls. Carry the guide with
+    // the deployment UI so a removed or newly enabled control never belongs to the previous step.
+    if (shouldAdvance && (phase === "base_camp" || phase === "place_units" || phase === "begin_battle")) {
+      const nextPhase = getNextPhase(phase);
+      if (nextPhase) tutorialState.advancePhase(nextPhase, getTutorialStep(nextPhase)?.waitForAction !== true);
       return;
     }
     if (shouldAdvance) {
@@ -3066,12 +3079,12 @@ export class BattleScreen {
     if (phase !== "active_group_units") {
       this.tutorialActiveGroupSelectionCleared = false;
     }
-
     if (phase === "base_camp") {
       if (!this.tutorialBaseCampSelectionCleared) {
         this.tutorialBaseCampSelectionCleared = true;
         this.defaultSelectionKey = null;
         this.clearSelectedHex();
+        this.syncBaseCampAssignButton("deployment", false);
         const deploymentZoneHexes = this.getPlayerDeploymentZoneHexes();
         this.hexMapRenderer?.setZoneHighlights(deploymentZoneHexes);
         this.queueTutorialCameraForPhase(phase, deploymentZoneHexes, TUTORIAL_DEPLOYMENT_CAMERA_ZOOM);
@@ -3397,10 +3410,13 @@ export class BattleScreen {
     this.tutorialMapInputBlockedUntil = Date.now() + TUTORIAL_MAP_INPUT_SETTLE_MS;
 
     const centerTutorialCamera = () => {
+      if (this.tutorialCameraSyncKey !== syncKey || !ensureTutorialState().isTutorialActive() ||
+        ensureTutorialState().getCurrentPhase() !== phase) return;
       this.resetTutorialBattlePaneScroll();
       void this.centerCameraOnZone(hexArray, zoom)
         .then(async () => {
           await this.waitForNextFrame();
+          if (this.tutorialCameraSyncKey !== syncKey || ensureTutorialState().getCurrentPhase() !== phase) return;
           this.offsetTutorialCameraBelowPrompt(hexArray);
           this.resetTutorialBattlePaneScroll();
           window.requestAnimationFrame(() => this.resetTutorialBattlePaneScroll());
@@ -3419,11 +3435,6 @@ export class BattleScreen {
       return;
     }
 
-    const panel = document.querySelector<HTMLElement>(".tutorial-panel.tutorial-battle-docked");
-    if (!panel) {
-      return;
-    }
-
     const getFocusRects = (): DOMRect[] =>
       hexKeys
         .map((hexKey) => this.hexMapRenderer?.getHexElement(hexKey)?.getBoundingClientRect() ?? null)
@@ -3434,15 +3445,17 @@ export class BattleScreen {
       return;
     }
 
-    const panelRect = panel.getBoundingClientRect();
-    const focusTop = Math.min(...focusRects.map((rect) => rect.top));
-    const focusBottom = Math.max(...focusRects.map((rect) => rect.bottom));
-    const desiredTop = panelRect.bottom + 20;
-    const availableShift = window.innerHeight - focusBottom - 20;
-    const shiftY = Math.min(180, availableShift, desiredTop - focusTop);
-    if (shiftY > 4) {
-      this.mapViewport.pan(0, shiftY);
-      focusRects = getFocusRects();
+    const dockedPrompt = document.querySelector<HTMLElement>(".tutorial-panel.tutorial-battle-docked");
+    if (dockedPrompt) {
+      const focusTop = Math.min(...focusRects.map((rect) => rect.top));
+      const focusBottom = Math.max(...focusRects.map((rect) => rect.bottom));
+      const desiredTop = dockedPrompt.getBoundingClientRect().bottom + 20;
+      const availableShift = window.innerHeight - focusBottom - 20;
+      const shiftY = Math.min(180, availableShift, desiredTop - focusTop);
+      if (shiftY > 4) {
+        this.mapViewport.pan(0, shiftY);
+        focusRects = getFocusRects();
+      }
     }
 
     const deploymentPanel = document.querySelector<HTMLElement>("#deploymentPanel:not([hidden])");
@@ -3681,10 +3694,6 @@ export class BattleScreen {
     toggleButton?.click();
   }
 
-  private shouldAllowTutorialHexCameraFocus(phase: TutorialPhase): boolean {
-    return phase === "base_camp";
-  }
-
   private shouldDeferTutorialInitiativeAutoFocus(): boolean {
     const progress = ensureTutorialState().getProgress();
     return progress.isActive && (
@@ -3713,23 +3722,6 @@ export class BattleScreen {
       progress.currentPhase === "round_handoff" ||
       progress.currentPhase === "mission_objectives"
     );
-  }
-
-  private queueTutorialCombatOverviewCamera(): void {
-    const focusHexes = this.getManualPlayerUnitHexKeys();
-    if (focusHexes.size === 0) {
-      return;
-    }
-
-    const centerOverview = () => {
-      void this.centerCameraOnZone(focusHexes, TUTORIAL_OVERVIEW_CAMERA_ZOOM).catch((error) => {
-        console.warn("[BattleScreen] Failed to center tutorial combat overview", error);
-      });
-    };
-
-    [0, 180, 480, 900].forEach((delayMs) => {
-      window.setTimeout(centerOverview, delayMs);
-    });
   }
 
   private selectedUnitCanLaySmoke(): boolean {
@@ -4114,55 +4106,6 @@ export class BattleScreen {
       }
     });
 
-    // Hook into tutorial overlay's request to focus a hex safely utilizing the engine's viewport tools.
-    if (this.element.dataset.tutorialFocusBound !== "true") {
-      this.element.dataset.tutorialFocusBound = "true";
-      document.addEventListener("tutorial:focusHex", ((event: CustomEvent<{ selector: string; element: HTMLElement }>) => {
-        if (!this.hexMapRenderer) {
-          console.warn("[BattleScreen][tutorial:focusHex] renderer not ready; skipping focus");
-          return;
-        }
-
-        const { element } = event.detail;
-
-        console.log("[BattleScreen][tutorial:focusHex] event received", {
-          hasHexAttr: element.hasAttribute("data-hex"),
-          hasQ: element.hasAttribute("data-q"),
-          hasR: element.hasAttribute("data-r"),
-          rendererHasElements: typeof this.hexMapRenderer.getHexElement === "function",
-          rendererInitialized: Boolean((this.hexMapRenderer as any).initialized)
-        });
-
-        // Extract hex key
-        let hexKey: string | null = null;
-        if (element.hasAttribute("data-hex")) {
-          hexKey = element.getAttribute("data-hex");
-        } else if (element.hasAttribute("data-q") && element.hasAttribute("data-r")) {
-          const q = parseInt(element.getAttribute("data-q") || "0", 10);
-          const r = parseInt(element.getAttribute("data-r") || "0", 10);
-          const offset = CoordinateSystem.axialToOffset(q, r);
-          hexKey = CoordinateSystem.makeHexKey(offset.col, offset.row);
-        }
-
-        if (hexKey) {
-          const tutorialPhase = ensureTutorialState().getCurrentPhase();
-          if (!this.shouldAllowTutorialHexCameraFocus(tutorialPhase)) {
-            console.log("[BattleScreen][tutorial:focusHex] preserving combat tutorial camera", {
-              hexKey,
-              tutorialPhase
-            });
-            return;
-          }
-
-          // Safe programmatic pan via the established battle canvas methods.
-          this.focusCameraOnHex(hexKey);
-        } else {
-          console.warn("[BattleScreen][tutorial:focusHex] no hex key resolved from element", {
-            outerHTML: element.outerHTML?.slice?.(0, 200)
-          });
-        }
-      }) as EventListener);
-    }
   }
 
   /**
@@ -7309,7 +7252,6 @@ export class BattleScreen {
     });
     this.unitTypes = this.buildUnitTypeDictionary();
     this.terrain = this.buildTerrainDictionary();
-    this.keyboardNavigationHandler = (event) => this.handleMapNavigation(event);
     this.screenShownHandler = (event) => this.handleScreenShown(event);
     this.attackDialogKeydownHandler = (event) => this.handleAttackDialogKeydown(event);
     this.fortificationDialogKeydownHandler = (event) => this.handleFortificationDialogKeydown(event);
@@ -7429,8 +7371,7 @@ export class BattleScreen {
     this.syncTutorialPhaseWithCurrentContext(ensureTutorialState().getCurrentPhase());
     document.addEventListener("screen:shown", this.screenShownHandler);
 
-    // Keyboard navigation wiring.
-    window.addEventListener("keydown", this.keyboardNavigationHandler);
+    this.bindMapKeyboard();
   }
 
   /** Compatibility wrapper retained while callers migrate to the extracted save controller. */
@@ -7670,7 +7611,7 @@ export class BattleScreen {
     }
     this.tacticalSaveCenter?.dispose();
     this.tacticalSaveCenter = null;
-    window.removeEventListener("keydown", this.keyboardNavigationHandler);
+    this.mapKeyboard?.dispose();
     document.removeEventListener("screen:shown", this.screenShownHandler);
     document.removeEventListener("pointerdown", this.settingsDocumentPointerHandler);
     document.removeEventListener("keydown", this.settingsDocumentKeydownHandler);
@@ -8194,7 +8135,7 @@ export class BattleScreen {
       this.completeTutorialPhase("place_units", /* shouldAdvance */ true);
 
       // Let the player know they're ready to proceed manually.
-      this.announceBattleUpdate("All units deployed. Click Begin Battle when you're ready to start the fight.");
+      this.announceBattleUpdate("All units deployed. Click Begin Mission when you're ready to start the fight.");
     } catch (error) {
       console.error("Failed post auto placement wrap-up", error);
       this.announceBattleUpdate("Deployment synced, but cannot proceed. Check console for details.");
@@ -8206,7 +8147,8 @@ export class BattleScreen {
    */
   private handleBeginBattle(): void {
     try {
-      const shouldStageTutorialCombatOverview = this.shouldDeferTutorialInitiativeAutoFocus();
+      const tutorial = ensureTutorialState().getProgress();
+      const startsGuidedBattle = tutorial.isActive && tutorial.currentPhase === "begin_battle";
 
       // Lock reserves directly from the commander-approved allocations to avoid stale mirrors.
       const engine = this.prepareBattleState(true);
@@ -8255,10 +8197,8 @@ export class BattleScreen {
       this.collapseDeploymentPanelForBattlePhase();
       this.renderEngineUnits();
 
-      if (shouldStageTutorialCombatOverview) {
+      if (startsGuidedBattle) {
         this.clearSelectedHexAfterAction();
-        this.hexMapRenderer?.setZoneHighlights(this.getActivePlayerInitiativeGroupHexKeys());
-        this.queueTutorialCombatOverviewCamera();
       }
 
       // Update UI to show mission has started
@@ -8274,11 +8214,6 @@ export class BattleScreen {
 
       this.completeTutorialPhase("begin_battle");
       void this.requestTacticalTurnStartAutosave();
-
-      // Diagnostic logging for click handling
-      setTimeout(() => {
-      }, 1000);
-
     } catch (error) {
       const detail = error instanceof Error
         ? error.message
@@ -9481,7 +9416,7 @@ export class BattleScreen {
           showProceedButton: false,
           showCurrentUnitInfo: true,
           showGroupInfo: true,
-          enableKeyboardShortcuts: true
+          enableKeyboardShortcuts: true, tabSelectsFormation: false
         }
       );
       
@@ -11136,6 +11071,7 @@ export class BattleScreen {
     }
     this.settingsToggleButton.setAttribute("aria-expanded", open ? "true" : "false");
     this.settingsToggleButton.setAttribute("aria-label", open ? "Close battle settings" : "Open battle settings");
+    if (open) this.settingsMenu.style.setProperty("--battle-settings-top", `${this.settingsToggleButton.getBoundingClientRect().bottom + 8}px`);
     this.settingsMenu.classList.toggle("hidden", !open);
   }
 
@@ -11845,6 +11781,7 @@ export class BattleScreen {
    * "selection cleared" update that would overwrite the order result in the live region.
    */
   private clearSelectedHexAfterAction(): void {
+    const orderHadFocus = this.battleIntelOverlayRoot?.contains(document.activeElement);
     if (this.hexMapRenderer) {
       this.hexMapRenderer.applyHexSelection(null, true);
       this.hexMapRenderer.clearTacticalHighlights();
@@ -11858,6 +11795,7 @@ export class BattleScreen {
       this.baseCampStatus.textContent = "Select a unit to move or attack.";
     }
     this.publishSelectionIntel(null);
+    if (orderHadFocus) this.mapKeyboard?.focus();
   }
 
   /**
@@ -12362,6 +12300,7 @@ export class BattleScreen {
     event.preventDefault();
     event.stopPropagation();
     void this.executeSelectionIntelAction(actionButton.dataset.selectionAction ?? "");
+    if (event instanceof MouseEvent && event.detail === 0 && (this.smokeTargetingState || this.artilleryTargetingState)) this.mapKeyboard?.focus();
   }
 
   private async executeSelectionIntelAction(actionId: string): Promise<void> {
@@ -12588,48 +12527,42 @@ export class BattleScreen {
     this.completeInitiativeActivationAfterPlayerOrder(actedUnitId);
   }
 
-  /**
-   * Handles keyboard-driven map navigation so players can scan deployment hexes using arrow keys or
-   * WASD without taking their hands off the keyboard.
-   */
-  private handleMapNavigation(event: KeyboardEvent): void {
-    const activeTarget = event.target as HTMLElement | null;
-    if (activeTarget && ["INPUT", "TEXTAREA", "SELECT"].includes(activeTarget.tagName)) {
-      return;
-    }
-    if (this.element.classList.contains("hidden")) {
-      return;
-    }
+  /** Connects keyboard focus to the same rendered hexes and order handler used by the pointer. */
+  private bindMapKeyboard(): void {
+    const map = this.element.querySelector<HTMLElement>("#battleMapCanvas");
+    if (!map) return;
+    this.mapKeyboard?.dispose();
+    this.mapKeyboard = new BattleMapKeyboard(map, {
+      cell: (key) => this.hexMapRenderer?.getHexElement(key),
+      selection: () => this.selectedHexKey,
+      targets: () => this.getKeyboardOrderTargets(),
+      describe: (key) => `${key} · ${this.lookupTerrainName(key)}${Array.from(this.getKeyboardOrderTargets()).includes(key) ? " · Order target" : ""}`,
+      reveal: (key) => {
+        const rect = this.hexMapRenderer?.getHexElement(key)?.getBoundingClientRect();
+        const viewport = map.closest(".map-viewport")?.getBoundingClientRect();
+        if (rect && viewport && (rect.left < viewport.left || rect.right > viewport.right ||
+          rect.top < viewport.top || rect.bottom > viewport.bottom)) void this.focusCameraOnHex(key);
+      },
+      activate: (key) => this.handleHexSelection(key),
+      cancel: () => {
+        if (this.smokeTargetingState || this.artilleryTargetingState) {
+          this.cancelSmokeTargeting(false);
+          this.cancelArtilleryTargeting(false);
+          if (this.selectedHexKey) this.applySelectedHex(this.selectedHexKey, true);
+        } else this.clearSelectedHex();
+      }
+    });
+  }
 
-    const key = event.key;
-    const currentHex = this.selectedHexKey ?? this.defaultSelectionKey;
-    if (!currentHex) {
-      return;
-    }
-
-    const origin = CoordinateSystem.parseHexKey(currentHex);
-    if (!origin) {
-      return;
-    }
-
-    const delta = this.resolveNavigationDelta(key, origin.col);
-    if (!delta) {
-      return;
-    }
-
-    event.preventDefault();
-
-    const axial = CoordinateSystem.offsetToAxial(origin.col, origin.row);
-    const nextQ = axial.q + delta.dq;
-    const nextR = axial.r + delta.dr;
-    const { col, row } = CoordinateSystem.axialToOffset(nextQ, nextR);
-
-    if (col < 0 || row < 0 || col >= this.scenario.size.cols || row >= this.scenario.size.rows) {
-      return;
-    }
-
-    const nextKey = CoordinateSystem.makeHexKey(col, row);
-    this.applySelectedHex(nextKey);
+  /** Uses the current guide, targeting mode, and canonical command highlights for target cycling. */
+  private getKeyboardOrderTargets(): Iterable<string> {
+    if (this.smokeTargetingState) return [this.smokeTargetingState.callerHexKey, ...this.smokeTargetingState.targetHexKeys];
+    if (this.artilleryTargetingState) return this.artilleryTargetingState.targetHexKeys;
+    if (this.tutorialGuidedHexKeys.size) return this.tutorialGuidedHexKeys;
+    if (this.battleState.getCurrentTurnSummary().phase === "deployment") return this.getPlayerDeploymentZoneHexes();
+    if (ensureTutorialState().getCurrentPhase() === "attack_intro") return this.playerAttackHexes;
+    return [...this.playerMoveHexes, ...this.playerAttackHexes, ...this.getActivePlayerInitiativeGroupHexKeys(),
+      ...(this.defaultSelectionKey ? [this.defaultSelectionKey] : [])];
   }
 
   /**
@@ -12640,15 +12573,14 @@ export class BattleScreen {
       return;
     }
 
+    if (event.repeat && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      return;
+    }
     switch (event.key) {
       case "Escape": {
         event.preventDefault();
         this.handleCancelAttack();
-        return;
-      }
-      case "Enter": {
-        event.preventDefault();
-        this.handleConfirmAttack();
         return;
       }
       case "Tab": {
@@ -12691,7 +12623,7 @@ export class BattleScreen {
       '[tabindex]:not([tabindex="-1"])'
     ].join(",");
     return Array.from(this.attackConfirmDialog.querySelectorAll<HTMLElement>(selectors)).filter((element) => {
-      const isHidden = element.getAttribute("aria-hidden") === "true" || element.hidden;
+      const isHidden = element.getAttribute("aria-hidden") === "true" || element.getClientRects().length === 0;
       const isDisabled = (element as HTMLButtonElement).disabled;
       return !isHidden && !isDisabled;
     });
@@ -12725,38 +12657,6 @@ export class BattleScreen {
     throw new Error(
       `[BattleScreen] Unable to compute a default selection for mission ${(this.uiState?.selectedMission ?? "training")}: no registered player deployment hexes are available in scenario ${this.scenario.name}.`
     );
-  }
-
-  /**
-   * Produces the axial delta representing the requested navigation direction for a pointy-top grid.
-   * Uses odd-q column parity so Up/Down feel vertical by alternating NE/NW and SE/SW, while Left/Right
-   * map directly to West/East axial neighbours with no parity adjustment.
-   */
-  private resolveNavigationDelta(key: string, col: number): { dq: number; dr: number } | null {
-    switch (key) {
-      case "ArrowUp":
-      case "w":
-      case "W":
-        // Even column -> NE (1,-1), Odd column -> NW (0,-1)
-        return col % 2 === 0 ? { dq: 1, dr: -1 } : { dq: 0, dr: -1 };
-      case "ArrowDown":
-      case "s":
-      case "S":
-        // Even column -> SW (-1,1), Odd column -> SE (0,1)
-        return col % 2 === 0 ? { dq: -1, dr: 1 } : { dq: 0, dr: 1 };
-      case "ArrowLeft":
-      case "a":
-      case "A":
-        // Axial West
-        return { dq: -1, dr: 0 };
-      case "ArrowRight":
-      case "d":
-      case "D":
-        // Axial East
-        return { dq: 1, dr: 0 };
-      default:
-        return null;
-    }
   }
 
   /**
@@ -12977,14 +12877,14 @@ export class BattleScreen {
         ]
       });
 
-      const accuracy = Math.round(preview.result.accuracy);
+      const accuracy = formatShotAccuracy(preview.result.accuracy);
       const projectedDamage = this.formatDamageAmount(
         preview.projectedDamage?.readinessLoss ?? preview.finalExpectedDamage
       );
       const projectedRetaliation = this.formatDamageAmount(
         preview.projectedRetaliationDamage?.readinessLoss ?? preview.expectedRetaliation
       );
-      const expectedHits = preview.result.expectedHits.toFixed(1);
+      const expectedHits = formatExpectedContacts(preview.result.expectedHits);
       const shots = preview.result.shots;
       const effectiveAP = Math.round(preview.result.effectiveAP);
       const facingArmor = Math.round(preview.result.facingArmor);
@@ -12995,7 +12895,7 @@ export class BattleScreen {
       sections.push({
         title: "Preview Odds",
         entries: [
-          { label: "Accuracy", value: `${accuracy}%` },
+          { label: "Hit Chance Per Shot", value: accuracy },
           { label: "Shots", value: shots.toString() },
           { label: "Expected Hits", value: expectedHits },
           { label: "Projected Readiness Loss", value: `${projectedDamage}%` },

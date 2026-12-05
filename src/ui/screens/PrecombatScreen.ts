@@ -19,7 +19,7 @@ import {
 import { ensureUnlockState } from "../../state/UnlockState";
 import { findTemplateForUnitKey } from "../../game/adapters";
 import type { MissionKey } from "../../state/UIState";
-import { ensureTutorialState, isTrainingMission } from "../../state/TutorialState";
+import { ensureTutorialState, isTrainingMission, type TutorialPhase } from "../../state/TutorialState";
 import { getNextPhase } from "../../data/tutorialSteps";
 import { createMissionRulesController } from "../../state/missionRules";
 import { renderPrecombatMiniMap } from "../../rendering/PrecombatMiniMapRenderer";
@@ -73,22 +73,30 @@ function createAllocationPreset(
   };
 }
 
+const TRAINING_REQUISITION_LESSONS = [
+  { phase: "select_infantry", entries: [{ key: "infantry", quantity: 3 }] },
+  { phase: "select_tanks", entries: [
+    { key: "tank", quantity: 1 },
+    { key: "heavyTankCompany", quantity: 1 },
+    { key: "tankDestroyerCompany", quantity: 1 }
+  ] },
+  { phase: "select_engineers", entries: [{ key: "engineer", quantity: 1 }] },
+  { phase: "select_flak", entries: [{ key: "flakBattery", quantity: 1 }] },
+  { phase: "select_recon", entries: [{ key: "reconBike", quantity: 1 }] },
+  { phase: "select_howitzer", entries: [{ key: "howitzer", quantity: 1 }] },
+  { phase: "select_ammo", entries: [{ key: "ammo", quantity: 1 }] },
+  { phase: "select_fuel", entries: [
+    { key: "medic", quantity: 1 },
+    { key: "maintenance", quantity: 1 }
+  ] }
+] as const satisfies readonly { phase: TutorialPhase; entries: readonly AllocationPresetEntry[] }[];
+
 const TRAINING_ALLOCATION_PRESET: AllocationPresetDefinition = createAllocationPreset(
   "training",
   "Training",
   [
-    { key: "infantry", quantity: 3 },
-    { key: "engineer", quantity: 1 },
-    { key: "tank", quantity: 1 },
-    { key: "heavyTankCompany", quantity: 1 },
-    { key: "tankDestroyerCompany", quantity: 1 },
-    { key: "flakBattery", quantity: 1 },
-    { key: "reconBike", quantity: 1 },
-    { key: "howitzer", quantity: 1 },
-    { key: "supplyConvoy", quantity: 1 },
-    { key: "ammo", quantity: 1 },
-    { key: "medic", quantity: 1 },
-    { key: "maintenance", quantity: 1 }
+    ...TRAINING_REQUISITION_LESSONS.flatMap<AllocationPresetEntry>(({ entries }) => entries),
+    { key: "supplyConvoy", quantity: 1 }
   ]
 );
 
@@ -521,6 +529,11 @@ export class PrecombatScreen {
       this.rerenderAllocations();
       this.updateBudgetDisplay();
     }));
+    this.lifecycle.addCleanup(ensureTutorialState().subscribe(() => {
+      if (this.element.isConnected && isTrainingMission(this.activeMissionKey)) {
+        this.updateBudgetDisplay();
+      }
+    }));
     this.renderMiniMap();
   }
   dispose(): void {
@@ -653,6 +666,8 @@ export class PrecombatScreen {
     // Start the tutorial if this is the training mission
     if (isTrainingMission(missionKey)) {
       this.startTrainingTutorial();
+    } else if (ensureTutorialState().isTutorialActive()) {
+      ensureTutorialState().endTutorial();
     }
   }
 
@@ -665,94 +680,38 @@ export class PrecombatScreen {
     console.log("[PrecombatScreen] Training tutorial started");
   }
 
-  /**
-   * Advances the tutorial to the next phase if conditions are met.
-   */
-  private advanceTutorialIfNeeded(optionKey: string, newQuantity: number): void {
-    const tutorialState = ensureTutorialState();
-    if (!tutorialState.isTutorialActive()) return;
+  /** Reads committed quantities so a canceled purchase cannot complete a lesson. */
+  private resolveRequiredTrainingPhase(): TutorialPhase {
+    return TRAINING_REQUISITION_LESSONS.find(({ entries }) =>
+      entries.some(({ key, quantity }) => (this.allocationCounts.get(key) ?? 0) < quantity)
+    )?.phase ?? "review_allocation";
+  }
 
-    const currentPhase = tutorialState.getCurrentPhase();
-    const hasAllocation = (key: string, minimum: number): boolean => (this.allocationCounts.get(key) ?? 0) >= minimum;
+  /** Keeps guidance on the first missing requirement, even after a reset or an earlier purchase. */
+  private syncTrainingRequisition(): void {
+    const tutorial = ensureTutorialState();
+    if (!isTrainingMission(this.activeMissionKey) || !tutorial.isTutorialActive()) return;
 
-    if (currentPhase === "select_infantry" && optionKey === "infantry" && newQuantity >= 3) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_infantry");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
+    const currentPhase = tutorial.getCurrentPhase();
+    if (currentPhase !== "review_allocation" && !TRAINING_REQUISITION_LESSONS.some(({ phase }) => phase === currentPhase)) {
+      return;
     }
-
-    if (
-      currentPhase === "select_tanks" &&
-      ["tank", "heavyTankCompany", "tankDestroyerCompany"].includes(optionKey) &&
-      hasAllocation("tank", 1) &&
-      hasAllocation("heavyTankCompany", 1) &&
-      hasAllocation("tankDestroyerCompany", 1)
-    ) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_tanks");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
+    const requiredPhase = this.resolveRequiredTrainingPhase();
+    if (currentPhase === requiredPhase) return;
+    if (getNextPhase(currentPhase) === requiredPhase) {
+      tutorial.advancePhase(requiredPhase, false);
+    } else {
+      tutorial.jumpToPhase(requiredPhase);
     }
+  }
 
-    if (currentPhase === "select_engineers" && optionKey === "engineer" && newQuantity > 0) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_engineers");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
-    }
-
-    if (currentPhase === "select_flak" && optionKey === "flakBattery" && newQuantity >= 1) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_flak");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
-    }
-
-    if (
-      currentPhase === "select_recon" &&
-      ["reconBike", "recon"].includes(optionKey) &&
-      (hasAllocation("reconBike", 1) || hasAllocation("recon", 1))
-    ) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_recon");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
-    }
-
-    if (currentPhase === "select_howitzer" && optionKey === "howitzer" && newQuantity > 0) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_howitzer");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
-    }
-
-    if (currentPhase === "select_ammo" && optionKey === "ammo" && newQuantity > 0) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_ammo");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
-    }
-
-    if (
-      currentPhase === "select_fuel" &&
-      ["medic", "maintenance"].includes(optionKey) &&
-      hasAllocation("medic", 1) &&
-      hasAllocation("maintenance", 1)
-    ) {
-      tutorialState.setCanProceed(true);
-      setTimeout(() => {
-        const nextPhase = getNextPhase("select_fuel");
-        if (nextPhase) tutorialState.advancePhase(nextPhase);
-      }, 800);
-    }
+  /** Keeps deployment locked until every formation the battle tutorial needs is requisitioned. */
+  private isTrainingRequisitionBlocked(): boolean {
+    if (!isTrainingMission(this.activeMissionKey)) return false;
+    const tutorial = ensureTutorialState();
+    return tutorial.isTutorialActive() && (
+      tutorial.getCurrentPhase() !== "review_allocation" || this.resolveRequiredTrainingPhase() !== "review_allocation"
+    );
   }
 
   /**
@@ -773,6 +732,9 @@ export class PrecombatScreen {
    */
   private handleReturnToLanding(): void {
     ensureDeploymentState().reset();
+    if (isTrainingMission(this.activeMissionKey) && ensureTutorialState().isTutorialActive()) {
+      ensureTutorialState().endTutorial();
+    }
     if (this.activeMissionKey === "campaign") {
       // A committed defensive package is a mandatory interruption. The commander may inspect the
       // campaign, but cannot discard the attack by backing out of precombat.
@@ -799,9 +761,7 @@ export class PrecombatScreen {
    */
   private handleProceedToBattle(force = false): void {
     const tutorialState = ensureTutorialState();
-    if (tutorialState.isTutorialActive() && tutorialState.getCurrentPhase() === "review_allocation") {
-      tutorialState.advancePhase("ui_overview");
-    }
+    if (this.isTrainingRequisitionBlocked()) return;
 
     if (!this.hasOperationalCombatForces() && !force) {
       this.showAllocationWarning();
@@ -871,6 +831,9 @@ export class PrecombatScreen {
 
     this.allocationDirty = false;
 
+    if (isTrainingMission(this.activeMissionKey) && tutorialState.isTutorialActive()) {
+      tutorialState.advancePhase("ui_overview");
+    }
     this.screenManager.showScreenById("battle");
     if (this.allocationFeedbackElement) {
       this.allocationFeedbackElement.textContent = this.activeMissionKey === "campaign"
@@ -1472,6 +1435,7 @@ export class PrecombatScreen {
    * Plus/Minus keys work globally when any allocation item is focused.
    */
   private handleAllocationContainerKeydown(event: KeyboardEvent): void {
+    if (event.defaultPrevented) return;
     const button = event.target as HTMLElement;
     if (!button) {
       return;
@@ -1509,12 +1473,7 @@ export class PrecombatScreen {
       return;
     }
 
-    if (button.matches("[data-action]") && optionKey) {
-      const delta = deltaAttr ? Number(deltaAttr) : button.dataset.action === "increment" ? 1 : -1;
-      if (!Number.isNaN(delta)) {
-        this.handleAllocationAdjustment(optionKey, delta);
-      }
-    }
+    // Enter and Space activate the button through its native click handler.
   }
 
   private handleAllocationActionButton(): void {
@@ -1621,27 +1580,15 @@ export class PrecombatScreen {
 
   private completeTutorialAfterPresetAllocation(): void {
     const tutorialState = ensureTutorialState();
-    if (!tutorialState.isTutorialActive()) {
+    if (!isTrainingMission(this.activeMissionKey) || !tutorialState.isTutorialActive()) {
       return;
     }
 
     const currentPhase = tutorialState.getCurrentPhase();
-    const presetEligiblePhases = [
-      "budget_overview",
-      "unit_categories",
-      "select_infantry",
-      "select_tanks",
-      "select_engineers",
-      "select_flak",
-      "select_recon",
-      "select_howitzer",
-      "select_ammo",
-      "select_fuel",
-      "review_allocation"
-    ];
-
-    if (presetEligiblePhases.includes(currentPhase)) {
-      tutorialState.jumpToPhase("review_allocation");
+    if (currentPhase === "budget_overview" || currentPhase === "unit_categories") {
+      tutorialState.jumpToPhase(this.resolveRequiredTrainingPhase());
+    } else {
+      this.syncTrainingRequisition();
     }
   }
 
@@ -1682,10 +1629,22 @@ export class PrecombatScreen {
       return;
     }
 
+    const focusedControl = document.activeElement?.closest<HTMLButtonElement>(".allocation-item button[data-action]");
+    const focusedAction = focusedControl?.closest<HTMLElement>(".allocation-item")?.dataset.key === optionKey
+      ? focusedControl?.dataset.action
+      : null;
+    const currentTutorialPhase = ensureTutorialState().getCurrentPhase();
     this.allocationCounts.set(optionKey, next);
     this.allocationDirty = true;
     this.rerenderAllocations();
+    this.syncTrainingRequisition();
     this.updateBudgetDisplay();
+    // Keep repeated keyboard purchases on the same control when the card is rebuilt.
+    if (focusedAction && currentTutorialPhase === ensureTutorialState().getCurrentPhase()) {
+      this.element.querySelector<HTMLButtonElement>(
+        `.allocation-item[data-key="${optionKey}"] button[data-action="${focusedAction}"]:enabled`
+      )?.focus({ preventScroll: true });
+    }
     // Surface over-budget risk via the feedback banner so the commander understands why proceeding is blocked.
     const remainingBudget = this.allocationBudget - this.calculateSpend();
     if (remainingBudget < 0) {
@@ -1699,9 +1658,6 @@ export class PrecombatScreen {
         "Budget gating failed to disable proceed button when over budget."
       );
     }
-
-    // Advance tutorial if this action completes a tutorial step
-    this.advanceTutorialIfNeeded(optionKey, next);
   }
 
   /**
@@ -1712,8 +1668,11 @@ export class PrecombatScreen {
     this.seedRecommendedLogisticsAllocations();
     this.allocationDirty = false;
     this.rerenderAllocations();
+    this.syncTrainingRequisition();
     this.updateBudgetDisplay();
-    this.allocationFeedbackElement.textContent = "Allocate forces and supplies to prepare for deployment.";
+    if (!this.isTrainingRequisitionBlocked()) {
+      this.allocationFeedbackElement.textContent = "Allocate forces and supplies to prepare for deployment.";
+    }
   }
 
   /**
@@ -1729,13 +1688,16 @@ export class PrecombatScreen {
     this.syncAllocationActionButton();
 
     const hasAnyForces = this.hasOperationalCombatForces();
+    const trainingBlocked = this.isTrainingRequisitionBlocked();
 
-    this.proceedToBattleButton.disabled = remaining < 0 || !hasAnyForces;
+    this.proceedToBattleButton.disabled = remaining < 0 || !hasAnyForces || trainingBlocked;
     // Normalize feedback styling before we decide which state to present so repeated calls cannot accumulate stale classes.
     this.allocationFeedbackElement.classList.remove("feedback--warning", "feedback--ready");
     if (remaining < 0) {
       this.allocationFeedbackElement.textContent = "Over requisition budget: adjust allocations before proceeding.";
       this.allocationFeedbackElement.classList.add("feedback--warning");
+    } else if (trainingBlocked) {
+      this.allocationFeedbackElement.textContent = "Complete the training requisition orders before deployment.";
     } else if (!hasAnyForces) {
       this.allocationFeedbackElement.textContent = "Allocate at least one combat formation to continue.";
     } else {

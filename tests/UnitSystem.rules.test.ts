@@ -633,6 +633,8 @@ registerTest("UNIT_SYSTEM_FOLDING_REQUIRES_SAME_TYPE_AND_MERGES_STATUS", async (
 registerTest("UNIT_SYSTEM_BATTLE_REQUISITIONS_AND_TRANSPORT_AIRLIFT", async ({ Given, When, Then }) => {
   let airborneArrivalTurn = 0;
   let normalSupplyArrivalTurn = 0;
+  let supportArrivalTurn = 0;
+  let advertisedDelays: readonly { unitKey: string; arrivalDelayTurns: number }[] = [];
   let secondAirliftRejected = "";
   let airborneReserveCount = 0;
 
@@ -641,15 +643,16 @@ registerTest("UNIT_SYSTEM_BATTLE_REQUISITIONS_AND_TRANSPORT_AIRLIFT", async ({ G
   await When("requesting an airborne company and a normal supply shipment", async () => {
     const scenario = makeScenario({
       mainSupplyDistanceTurns: 3,
-      allowedBattleRequisitions: ["airborneDetachment", "ammo"]
+      allowedBattleRequisitions: ["airborneDetachment", "ammo", "corpsArtilleryGroup"]
     });
     const engine = makeEngine(makeState({
       reserves: [
         makeUnit("Transport_Plane", { q: 0, r: 1 }, { unitId: "transport-wing", formationKey: "transportWing" })
       ],
-      battleRequisitionPoints: 120,
-      battleRequisitionPointsEarned: 120
+      battleRequisitionPoints: 240,
+      battleRequisitionPointsEarned: 240
     }), scenario);
+    advertisedDelays = engine.getBattleRequisitionSnapshot().allowed;
 
     const airborne = engine.requestBattleRequisition("airborneDetachment");
     if (!airborne.ok) {
@@ -665,6 +668,11 @@ registerTest("UNIT_SYSTEM_BATTLE_REQUISITIONS_AND_TRANSPORT_AIRLIFT", async ({ G
       throw new Error(`Expected normal ammo requisition to succeed, received ${ammo.reason}.`);
     }
     normalSupplyArrivalTurn = ammo.requisition.arrivalTurn;
+    const support = engine.requestBattleRequisition("corpsArtilleryGroup");
+    if (!support.ok) {
+      throw new Error(`Expected radio-dispatched support to succeed, received ${support.reason}.`);
+    }
+    supportArrivalTurn = support.requisition.arrivalTurn;
 
     engine.endTurn();
     airborneReserveCount = engine.serialize().airborneReserves?.filter((unit) => unit.type === "Paratrooper").length ?? 0;
@@ -676,6 +684,13 @@ registerTest("UNIT_SYSTEM_BATTLE_REQUISITIONS_AND_TRANSPORT_AIRLIFT", async ({ G
     }
     if (normalSupplyArrivalTurn !== 4) {
       throw new Error(`Expected normal supply arrival after 3 turns on turn 4, received ${normalSupplyArrivalTurn}.`);
+    }
+    for (const [unitKey, arrivalTurn] of [["airborneDetachment", airborneArrivalTurn], ["ammo", normalSupplyArrivalTurn], ["corpsArtilleryGroup", supportArrivalTurn]] as const) {
+      const delay = advertisedDelays.find((entry) => entry.unitKey === unitKey)?.arrivalDelayTurns;
+      if (delay !== arrivalTurn - 1) throw new Error(`${unitKey} advertises ${delay} turns, but arrived on turn ${arrivalTurn}.`);
+    }
+    if (supportArrivalTurn !== 2) {
+      throw new Error(`Expected support on turn 2, received ${supportArrivalTurn}.`);
     }
     if (!secondAirliftRejected.includes("No transport flight")) {
       throw new Error(`Expected second same-turn airlift to be rejected, received "${secondAirliftRejected}".`);

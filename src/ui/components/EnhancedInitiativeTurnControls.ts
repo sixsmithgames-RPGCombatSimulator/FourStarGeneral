@@ -28,6 +28,8 @@ export interface EnhancedTurnControlConfig {
   showGroupInfo: boolean;
   /** Whether to enable keyboard shortcuts */
   enableKeyboardShortcuts: boolean;
+  /** Retains the legacy formation shortcut for hosts without a keyboard-focusable map. */
+  tabSelectsFormation: boolean;
 }
 
 /**
@@ -39,7 +41,8 @@ const DEFAULT_CONFIG: EnhancedTurnControlConfig = {
   showProceedButton: true,
   showCurrentUnitInfo: true,
   showGroupInfo: true,
-  enableKeyboardShortcuts: true
+  enableKeyboardShortcuts: true,
+  tabSelectsFormation: true
 };
 
 /**
@@ -311,7 +314,7 @@ export class EnhancedInitiativeTurnControls {
           </button>
         ` : ''}
         
-        <button class="compact-button next-activation-btn" disabled title="Select the next formation that can receive orders in this initiative group (Tab)">
+        <button class="compact-button next-activation-btn" disabled title="Select the next formation that can receive orders in this initiative group${this.config.tabSelectsFormation ? ' (Tab)' : ''}">
           Next Formation
         </button>
         
@@ -376,7 +379,7 @@ export class EnhancedInitiativeTurnControls {
       for (let owner: HTMLElement | null = this.container; owner; owner = owner.parentElement) {
         if (owner.hidden || owner.inert || owner.classList.contains('hidden') || owner.getAttribute('aria-hidden') === 'true') return;
       }
-      if (event.defaultPrevented) {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
 
@@ -411,10 +414,7 @@ export class EnhancedInitiativeTurnControls {
           }
           break;
         case 'Tab':
-          // Modified Tab belongs to native focus/browser navigation, including return after intel dismissal.
-          if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
-            return;
-          }
+          if (!this.config.tabSelectsFormation || event.shiftKey) return;
           event.preventDefault();
           if (this.isControlEnabled('.next-activation-btn')) {
             this.events.onNextActivation();

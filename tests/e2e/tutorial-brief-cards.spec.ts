@@ -21,6 +21,42 @@ test.afterEach(async ({ page }) => {
   await page.evaluate(() => (window as unknown as Partial<FixtureWindow>).briefCardFixture?.dispose());
 });
 
+for (const state of ['none', 'quiet', 'visible'] as const) {
+  test(`Recon brief spotlights the real contact or empty report at 390px (${state})`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('**/*', route => route.request().url() === 'http://tutorial-convoy.fixture/'
+      ? route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><meta charset="utf-8">${styles}</head><body>${popup!.outerHTML}</body></html>` })
+      : route.abort());
+    await page.goto('http://tutorial-convoy.fixture/');
+    await page.addScriptTag({ content: component });
+    await page.evaluate(report => (window as unknown as FixtureWindow).briefCardFixture.mountRecon(report), state);
+    await page.locator('.tutorial-action-btn').click();
+    await expect(page.locator('.tutorial-step-indicator')).toHaveText('Recon Brief 2 of 3');
+    if (state === 'none') await expect(page.locator('.recon-report-empty.tutorial-highlight')).toBeVisible();
+    await page.locator('.tutorial-action-btn').click();
+    await expect(page.locator('.tutorial-step-indicator')).toHaveText('Recon Brief 3 of 3');
+    const target = page.locator('.battle-popup .tutorial-highlight');
+    await expect(target).toHaveCount(1);
+    await expect(target).toHaveClass(state === 'none' ? /recon-report-empty/ : state === 'quiet' ? /recon-target-card--quiet/ : /recon-contact-item/);
+    await expectTutorialCardVisible(page, target);
+    if (state === 'quiet') {
+      const mutations = await page.evaluate(async () => {
+        const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        await nextFrame();
+        await nextFrame();
+        let count = 0;
+        const observer = new MutationObserver(records => { count += records.length; });
+        observer.observe(document.body, { subtree: true, attributes: true });
+        for (let frame = 0; frame < 4; frame++) await nextFrame();
+        observer.disconnect();
+        return count;
+      });
+      expect(mutations, 'A stable spotlight must not continually rewrite the tutorial or target.').toBe(0);
+    }
+    await page.screenshot({ path: info.outputPath('recon-contact-report.png'), animations: 'disabled' });
+  });
+}
+
 for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
   for (const count of [0, 1, 2]) {
     test(`convoy brief keeps ${count} convoys separate from care teams at ${viewport.width}px`, async ({ page }, info) => {
@@ -30,9 +66,17 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 
         : route.abort());
       await page.goto('http://tutorial-convoy.fixture/');
       await page.addScriptTag({ content: component });
-      await page.evaluate(total => (window as unknown as FixtureWindow).briefCardFixture.mountConvoys(total), count);
+      await page.evaluate(total => (window as unknown as FixtureWindow).briefCardFixture.mountConvoys(total, total === 0), count);
       for (const step of [1, 2, 3]) {
         await expect(page.locator('.tutorial-step-indicator')).toHaveText(`Logistics Brief ${step} of 4`);
+        if (step === 2 && count === 0) {
+          const board = page.locator('.battle-popup[data-popup-key="logistics"]');
+          const stocks = board.locator('[data-logistics-resource="ammo"].tutorial-highlight');
+          await expect(board).toBeInViewport({ ratio: 0.99 });
+          await expectTutorialCardVisible(page, stocks);
+          await expect(stocks.locator('dt')).toHaveText(['On Units', 'On Convoys', 'Depot', 'Burn / Turn', 'Outlook']);
+          await page.screenshot({ path: info.outputPath('ammo-stocks.png'), animations: 'disabled' });
+        }
         await page.locator('.tutorial-action-btn').click();
       }
       await expect(page.locator('.tutorial-step-indicator')).toHaveText('Logistics Brief 4 of 4');

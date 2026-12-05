@@ -184,10 +184,16 @@ class TutorialStateManager {
    * Highlights a DOM element for the current tutorial step.
    */
   highlightElement(selector: string, firstMatchOnly = false): void {
-    this.clearHighlight();
-
     const matches = Array.from(document.querySelectorAll<HTMLElement>(selector));
     const elements = firstMatchOnly ? matches.slice(0, 1) : matches;
+    // Anchoring observes the target's class list. Rewriting an identical highlight
+    // would schedule another layout pass even while the player and map are idle.
+    if (elements.length === this.highlightedElements.length && elements.every((element, index) =>
+      element === this.highlightedElements[index] && element.classList.contains("tutorial-highlight") &&
+      element.getAttribute("data-tutorial-target") === "true"
+    )) return;
+
+    this.clearHighlight();
     if (elements.length > 0) {
       this.highlightedElements = elements;
       elements.forEach((element) => {
